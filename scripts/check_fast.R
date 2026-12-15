@@ -26,9 +26,12 @@ for (covariates in c(FALSE,TRUE)) {
   }
   stopifnot(identical(reference,fit(options[1,])))
   if (covariates) {
-    reference <- fit(options[1,], 300L, 0.1)
+    time_slow <- system.time(reference <- fit(options[1,], 300L, 0.1))[["elapsed"]]
     stopifnot(tail(reference,3)[2] == 1)
-    stopifnot(identical(reference,fit(options[nrow(options),],300L,0.1)))
+    time_fast <- system.time(accelerated <- fit(options[nrow(options),],300L,0.1))[["elapsed"]]
+    stopifnot(identical(reference,accelerated))
+    cat("Converged EM benchmark, seconds: slow=",time_slow,
+        " all caches=",time_fast," speedup=",time_slow/time_fast,"\n")
   }
   cat("Exact R checks passed, mixing covariates:",covariates,"\n")
 }
