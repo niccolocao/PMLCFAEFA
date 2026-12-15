@@ -5,7 +5,7 @@ called **from R without installing Julia on the end user's machine**. The
 Julia source code is maintained in `julia/source/`; the preparation script adapts the
 module import paths and adds a restart limit to the generated compilation copy.
 
-**Status: experimental. Version 0.1.7 calls the compiled Julia model in the R process. A native crash can terminate R or RStudio, and numerical equivalence with the original Julia implementation is not yet validated.** The original
+**Status: experimental. Version 0.1.8 calls the compiled Julia model in the R process. A native crash can terminate R or RStudio, and numerical equivalence with the original Julia implementation is not yet validated.** The original
 algorithms contain a large number of model branches. The initial build targets
 64-bit Linux; Windows and macOS would need separate compiled distributions
 and testing. Do not publish or rely on this package for statistical results
@@ -15,19 +15,19 @@ until numerical equivalence has been checked against the Julia originals.
 
 - `julia/source/*.jl`: Julia model sources, including the EM diagnostics changes
 - `julia/PMLRBridge/src/PMLRBridge.jl`: C-callable Julia wrapper
-- `scripts/prepare.jl`: copies the source into the Julia package, adapts module imports, and installs dependencies
+- `scripts/prepare.jl`: copies the source into the Julia package, adapts module imports, and instantiates locked dependencies
 - `scripts/build.jl`: compiles the Julia project to a relocatable library bundle
 - `Rpkg`: R package with a registered `.Call` native interface
 - `.github/workflows/build-linux.yml`: manual or tag-triggered Linux bundle build
 
 ## Building (on a Linux developer or CI machine)
 
-Install **Julia 1.11**, **R**, a C compiler, and a usable compiler toolchain
+Install **Julia 1.11.4**, **R**, a C compiler, and a usable compiler toolchain
 first. Then execute from the repository root:
 
 ```bash
 ./scripts/build-linux.sh
-R CMD INSTALL PMLCFAEFA_0.1.7.tar.gz
+R CMD INSTALL PMLCFAEFA_0.1.8.tar.gz
 Rscript scripts/smoke.R
 ```
 
@@ -37,12 +37,12 @@ Julia runtime. It may require substantial time, disk, and memory.
 
 ## Installation for an R user without Julia
 
-Transfer `PMLCFAEFA_0.1.7.tar.gz`, generated above or downloaded from the
+Transfer `PMLCFAEFA_0.1.8.tar.gz`, generated above or downloaded from the
 GitHub Actions build artifacts, to a compatible **64-bit Linux** machine.
 Install it using:
 
 ```r
-install.packages("PMLCFAEFA_0.1.7.tar.gz", repos = NULL, type = "source")
+install.packages("PMLCFAEFA_0.1.8.tar.gz", repos = NULL, type = "source")
 library(PMLCFAEFA)
 PMLR_status()
 ```
@@ -131,7 +131,7 @@ also consider relative and Aitken differences. The source replaces
 obsolete Optim `f_tol` and `outer_f_tol` settings with supported
 `f_reltol` and `outer_f_reltol` options to suppress repeated warnings.
 
-The native interface has changed. Rebuild and reinstall version 0.1.7;
+The native interface has changed. Rebuild and reinstall version 0.1.8;
 older compiled libraries cannot be used with the updated R interface.
 
 ## Optional ordinal pair probability caching (version 0.1.6)
@@ -198,3 +198,14 @@ no random restarts; `replix` and `maxNumRestart` do not affect that attempt.
 The output remains the same raw-vector format, with restart count zero.
 Other branches reject custom vectors rather than silently ignoring them.
 The original Julia EM, E-step, M-step, and optimization settings are unchanged.
+
+## Locked model dependencies (version 0.1.8)
+
+The Linux build uses Julia 1.11.4 and a committed model Manifest.toml derived
+from the reference Julia environment. All required direct and transitive
+model dependencies retain their reference versions and source tree hashes.
+The build instantiates the manifest without updating it. PackageCompiler
+2.4.5 is installed separately as a build tool. Unrelated packages from the
+reference environment are not bundled. The statistical source, native bridge,
+R interface and result format are unchanged from 0.1.7. Numerical agreement
+with the reference environment must still be verified.
