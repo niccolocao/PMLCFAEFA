@@ -2,6 +2,8 @@ module PMLCFAEFA
 
 const PML_VERBOSE = Ref(false)
 const PML_FAST = Ref(false)
+const PML_FAST_GRADIENT = Ref(false)
+const PML_FAST_ESTEP = Ref(false)
 const PML_RESTART = Ref(0)
 
 function pml_em_log(branch, iteration, logcl, delta_stop, delta_aitken, delta_abs, tol, increasing)
@@ -2244,6 +2246,23 @@ function EMparsMixlm(param01,tol,X,p,q,K,c,ics,ncov,maxit,L_str,indices,pairsind
     return vcat(param01,vec(plimix),vec(T),converged ? oldlik : 0.0, converged ? 1.0 : 0.0)
 end
 
+# Cache only the unweighted bivariate probabilities. Preserve individual mixing weights.
+function pml_cached_pair_probabilities(B, X, i, j, c, rho)
+    n = size(X,1)
+    probabilities = Vector{Float64}(undef,n)
+    cache = Vector{Float64}(undef,c*c)
+    seen = falses(c*c)
+    @inbounds for r in 1:n
+        category = X[r,i] + (X[r,j]-1)*c
+        if !seen[category]
+            cache[category] = bvnP(B[r,1],B[r,3],B[r,2],B[r,4],rho,false)
+            seen[category] = true
+        end
+        probabilities[r] = cache[category]
+    end
+    return probabilities
+end
+
 function E_stepMixlm(param,q,K,p,n,c,X,ics,ncov,pairsindex,L_str,indices,estep)#::AbstractVector{T},q::Int64,K::Int64,p::Int64,n::Int64,c::Int64,X::Matrix{Int64},ics::Matrix,ncov::Int64,pairsindex::Matrix{Int64},L_str::Matrix,indices,estep::Bool) where T
     # local trs::Int64,trsi::Int64,t1s::Vector{Real}, L1::Matrix{Real}, Phi::Matrix{Real},  t2s::Vector{Real}, L2::Matrix{Real}, Psi::Matrix{Real}, kappa::Vector{Real}, betas::Vector{Real}, propo::Vector{Real}, pg::Matrix{Real}, mu::Vector{Real}, Sigms1::Matrix{Real}, Sigms2::Matrix{Real}, br1::Matrix{Real}, br2::Matrix{Real}, t1::Matrix{Real}, t2::Matrix{Real}, tcfa1::Matrix{Real}, tcfa::Matrix{Real}, tefa1::Matrix{Real}, tefa::Matrix{Real}, plimix::Array{Real}, plimixll::Vector{Real}, Scfa::Matrix{Real}, Rcfa::Matrix{Real}, Bcfa::Matrix{Real}, tcfa3::Vector{Real}, Sefa::Matrix{Real}, Refa::Matrix{Real}, Befa::Matrix{Real}, tefa3::Vector{Real}, cllik::Real
     if sum(param .== 0.) == size(param,1)
@@ -2349,14 +2368,22 @@ function E_stepMixlm(param,q,K,p,n,c,X,ics,ncov,pairsindex,L_str,indices,estep)#
         Scfa=Sigms1[pairsindex[:,idx],pairsindex[:,idx]]
         Rcfa=cov2cor(Scfa);
         @views Bcfa=hcat(tcfa[:,pairsindex[:,idx]]./sqrt.(diag(Scfa)'),tcfa1[:,pairsindex[:,idx]]./sqrt.(diag(Scfa)'));
-        @views tcfa3=bvnP.(Bcfa[:,1],Bcfa[:,3],Bcfa[:,2],Bcfa[:,4],Rcfa[1,2],false);
+        if PML_FAST_ESTEP[]
+            tcfa3 = pml_cached_pair_probabilities(Bcfa,X,pairsindex[1,idx],pairsindex[2,idx],c,Rcfa[1,2])
+        else
+            @views tcfa3=bvnP.(Bcfa[:,1],Bcfa[:,3],Bcfa[:,2],Bcfa[:,4],Rcfa[1,2],false);
+        end
 
 
         #EFA
         Sefa=Sigms2[pairsindex[:,idx],pairsindex[:,idx]]
         Refa=cov2cor(Sefa);
         @views Befa=hcat((tefa[:,pairsindex[:,idx]].-mu[pairsindex[:,idx]]')./sqrt.(diag(Sefa)'),(tefa1[:,pairsindex[:,idx]].-mu[pairsindex[:,idx]]')./sqrt.(diag(Sefa)'));
-        @views tefa3=bvnP.(Befa[:,1],Befa[:,3],Befa[:,2],Befa[:,4],Refa[1,2],false);
+        if PML_FAST_ESTEP[]
+            tefa3 = pml_cached_pair_probabilities(Befa,X,pairsindex[1,idx],pairsindex[2,idx],c,Refa[1,2])
+        else
+            @views tefa3=bvnP.(Befa[:,1],Befa[:,3],Befa[:,2],Befa[:,4],Refa[1,2],false);
+        end
 
     
         @views plimix[:,1,idx] = tcfa3 .* pg[:,1]
@@ -2806,6 +2833,54 @@ function pml_pair_category_weights(X,T,pairsindex,c)
     return W
 end
 
+# Unweighted gradient terms, using the original expressions and boundary rules.
+# Cached values are valid only for the current parameter vector and item pair.
+function pml_gradient_terms(t1ist,t1i1st,t1jst,t1j1st,t2ist,t2i1st,t2jst,t2j1st,
+                            rho1,rho2,sqrtrij1,sqrtrij2,cormat1,cormat2)
+    pijicfa = bvnP(t1ist, t1i1st, t1jst, t1j1st, rho1, false)
+    pijiefa = bvnP((t2ist), (t2i1st), (t2jst), (t2j1st), rho2, false)
+    u1 = (pdf(Normal(0,1),t1i1st)*(cdf(Normal(0,1),(t1j1st-rho1*t1i1st)/sqrtrij1)-cdf(Normal(0,1),(t1jst-rho1*t1i1st)/sqrtrij1)))
+    u2 = (pdf(Normal(0,1),t1ist)*(cdf(Normal(0,1),(t1jst-rho1*t1ist)/sqrtrij1)-cdf(Normal(0,1),(t1j1st-rho1*t1ist)/sqrtrij1)))
+    u3 = (pdf(Normal(0,1),t1j1st)*(cdf(Normal(0,1),(t1i1st-rho1*t1j1st)/sqrtrij1)-cdf(Normal(0,1),(t1ist-rho1*t1j1st)/sqrtrij1)))
+    u4 = (pdf(Normal(0,1),t1jst)*(cdf(Normal(0,1),(t1ist-rho1*t1jst)/sqrtrij1)-cdf(Normal(0,1),(t1i1st-rho1*t1jst)/sqrtrij1)))
+    u5 = (pdf(Normal(0,1),(t2i1st))*(cdf(Normal(0,1),((t2j1st)-rho2*(t2i1st))/sqrtrij2)-cdf(Normal(0,1),((t2jst)-rho2*(t2i1st))/sqrtrij2)))
+    u6 = (pdf(Normal(0,1),(t2j1st))*(cdf(Normal(0,1),((t2i1st)-rho2*(t2j1st))/sqrtrij2)-cdf(Normal(0,1),((t2ist)-rho2*(t2j1st))/sqrtrij2)))
+    u7 = (pdf(Normal(0,1),(t2ist))*(cdf(Normal(0,1),((t2jst)-rho2*(t2ist))/sqrtrij2)-cdf(Normal(0,1),((t2j1st)-rho2*(t2ist))/sqrtrij2)))
+    u8 = (pdf(Normal(0,1),(t2jst))*(cdf(Normal(0,1),((t2ist)-rho2*(t2jst))/sqrtrij2)-cdf(Normal(0,1),((t2i1st)-rho2*(t2jst))/sqrtrij2)))
+        if !(t1ist == -Inf && t1jst == -Inf) 
+            xnixnjc = pdf(MvNormal(zeros(2),cormat1),vcat(t1ist,t1jst))
+            xnixnje = pdf(MvNormal(zeros(2),cormat2),vcat((t2ist),(t2jst)))
+        else                  
+            xnixnjc = 0.0
+            xnixnje = 0.0
+        end
+            
+        if !(t1i1st == Inf && t1j1st == Inf) 
+            xni1xnj1c = pdf(MvNormal(zeros(2),cormat1),vcat(t1i1st,t1j1st))
+            xni1xnj1e = pdf(MvNormal(zeros(2),cormat2),vcat((t2i1st),(t2j1st)))
+        else
+            xni1xnj1c = 0.0
+            xni1xnj1e = 0.0
+        end
+
+        if !(t1i1st == Inf && t1jst == -Inf) 
+            xni1xnjc = pdf(MvNormal(zeros(2),cormat1),vcat(t1i1st,t1jst))
+            xni1xnje = pdf(MvNormal(zeros(2),cormat2),vcat((t2i1st),(t2jst)))
+        else
+            xni1xnjc = 0.0
+            xni1xnje = 0.0
+        end
+
+        if !(t1ist == -Inf && t1j1st == Inf) 
+            xnixnj1c = pdf(MvNormal(zeros(2),cormat1),vcat(t1ist,t1j1st))
+            xnixnj1e = pdf(MvNormal(zeros(2),cormat2),vcat((t2ist),(t2j1st)))
+        else
+            xnixnj1c = 0.0
+            xnixnj1e = 0.0
+        end
+    return (pijicfa, pijiefa, u1, u2, u3, u4, u5, u6, u7, u8, xnixnjc, xnixnje, xni1xnj1c, xni1xnj1e, xni1xnjc, xni1xnje, xnixnj1c, xnixnj1e)
+end
+
 function fglm!(F, G, x,X,T,p,q,K,c,n,pairsindex,L_str,indices, W=nothing)
     # do common computations here
     # ...
@@ -2881,6 +2956,8 @@ function fglm!(F, G, x,X,T,p,q,K,c,n,pairsindex,L_str,indices, W=nothing)
                 Psii=Psi[i,i]
                 Psij=Psi[j,j]
 
+                gradient_cache = PML_FAST_GRADIENT[] ? Vector{NTuple{18,Float64}}(undef,c*c) : nothing
+                gradient_seen = PML_FAST_GRADIENT[] ? falses(c*c) : nothing
                 @inbounds for N in 1:n
                     xni = X[N,i]
                     xnj = X[N,j]
@@ -2905,68 +2982,103 @@ function fglm!(F, G, x,X,T,p,q,K,c,n,pairsindex,L_str,indices, W=nothing)
                     sqrtrij1 = sqrt(1-rho1^2)
                     sqrtrij2 = sqrt(1-rho2^2)
                                 
-                    pijicfa = bvnP(t1ist, t1i1st, t1jst, t1j1st, rho1, false)
-                    derivNorm1i1 = (T1/pijicfa)*(pdf(Normal(0,1),t1i1st)*(cdf(Normal(0,1),(t1j1st-rho1*t1i1st)/sqrtrij1)-cdf(Normal(0,1),(t1jst-rho1*t1i1st)/sqrtrij1)))
-                    derivNorm1i = (T1/pijicfa)*(pdf(Normal(0,1),t1ist)*(cdf(Normal(0,1),(t1jst-rho1*t1ist)/sqrtrij1)-cdf(Normal(0,1),(t1j1st-rho1*t1ist)/sqrtrij1)))
-                    derivNorm1j1 = (T1/pijicfa)*(pdf(Normal(0,1),t1j1st)*(cdf(Normal(0,1),(t1i1st-rho1*t1j1st)/sqrtrij1)-cdf(Normal(0,1),(t1ist-rho1*t1j1st)/sqrtrij1)))
-                    derivNorm1j = (T1/pijicfa)*(pdf(Normal(0,1),t1jst)*(cdf(Normal(0,1),(t1ist-rho1*t1jst)/sqrtrij1)-cdf(Normal(0,1),(t1i1st-rho1*t1jst)/sqrtrij1)))
-                
-                    gradtaucfa[xni+1,idx,1] +=  derivNorm1i1/(sig1ij[1])
-                    gradtaucfa[xni,idx,1] += derivNorm1i/(sig1ij[1])
-                    gradtaucfa[xnj+1,idx,2] += derivNorm1j1/(sig1ij[2])
-                    gradtaucfa[xnj,idx,2] += derivNorm1j/(sig1ij[2])
-
-
-                    pijiefa = bvnP((t2ist), (t2i1st), (t2jst), (t2j1st), rho2, false)
-                    derivNormi1 = (T2/pijiefa)*(pdf(Normal(0,1),(t2i1st))*(cdf(Normal(0,1),((t2j1st)-rho2*(t2i1st))/sqrtrij2)-cdf(Normal(0,1),((t2jst)-rho2*(t2i1st))/sqrtrij2)))
-                    derivNormj1 = (T2/pijiefa)*(pdf(Normal(0,1),(t2j1st))*(cdf(Normal(0,1),((t2i1st)-rho2*(t2j1st))/sqrtrij2)-cdf(Normal(0,1),((t2ist)-rho2*(t2j1st))/sqrtrij2)))
-                    derivNormi = (T2/pijiefa)*(pdf(Normal(0,1),(t2ist))*(cdf(Normal(0,1),((t2jst)-rho2*(t2ist))/sqrtrij2)-cdf(Normal(0,1),((t2j1st)-rho2*(t2ist))/sqrtrij2)))
-                    derivNormj = (T2/pijiefa)*(pdf(Normal(0,1),(t2jst))*(cdf(Normal(0,1),((t2ist)-rho2*(t2jst))/sqrtrij2)-cdf(Normal(0,1),((t2i1st)-rho2*(t2jst))/sqrtrij2)))
-
-                    if isnan(derivNormi1)
-                        derivNormi1 = 0.
-                    end
-                    if isnan(derivNormi)
-                        derivNormi = 0.
-                    end
-                    if isnan(derivNormj1)
-                        derivNormj1 = 0.
-                    end
-                    if isnan(derivNormj)
-                        derivNormj = 0.
-                    end
-
+                    if gradient_cache === nothing
+                        pijicfa = bvnP(t1ist, t1i1st, t1jst, t1j1st, rho1, false)
+                        derivNorm1i1 = (T1/pijicfa)*(pdf(Normal(0,1),t1i1st)*(cdf(Normal(0,1),(t1j1st-rho1*t1i1st)/sqrtrij1)-cdf(Normal(0,1),(t1jst-rho1*t1i1st)/sqrtrij1)))
+                        derivNorm1i = (T1/pijicfa)*(pdf(Normal(0,1),t1ist)*(cdf(Normal(0,1),(t1jst-rho1*t1ist)/sqrtrij1)-cdf(Normal(0,1),(t1j1st-rho1*t1ist)/sqrtrij1)))
+                        derivNorm1j1 = (T1/pijicfa)*(pdf(Normal(0,1),t1j1st)*(cdf(Normal(0,1),(t1i1st-rho1*t1j1st)/sqrtrij1)-cdf(Normal(0,1),(t1ist-rho1*t1j1st)/sqrtrij1)))
+                        derivNorm1j = (T1/pijicfa)*(pdf(Normal(0,1),t1jst)*(cdf(Normal(0,1),(t1ist-rho1*t1jst)/sqrtrij1)-cdf(Normal(0,1),(t1i1st-rho1*t1jst)/sqrtrij1)))
                     
-                    if !(t1ist == -Inf && t1jst == -Inf) 
-                        xnixnjc = pdf(MvNormal(zeros(2),cormat1),vcat(t1ist,t1jst))
-                        xnixnje = pdf(MvNormal(zeros(2),cormat2),vcat((t2ist),(t2jst)))
-                    else                  
-                        xnixnjc = 0.0
-                        xnixnje = 0.0
-                    end
+                        gradtaucfa[xni+1,idx,1] +=  derivNorm1i1/(sig1ij[1])
+                        gradtaucfa[xni,idx,1] += derivNorm1i/(sig1ij[1])
+                        gradtaucfa[xnj+1,idx,2] += derivNorm1j1/(sig1ij[2])
+                        gradtaucfa[xnj,idx,2] += derivNorm1j/(sig1ij[2])
+
+
+                        pijiefa = bvnP((t2ist), (t2i1st), (t2jst), (t2j1st), rho2, false)
+                        derivNormi1 = (T2/pijiefa)*(pdf(Normal(0,1),(t2i1st))*(cdf(Normal(0,1),((t2j1st)-rho2*(t2i1st))/sqrtrij2)-cdf(Normal(0,1),((t2jst)-rho2*(t2i1st))/sqrtrij2)))
+                        derivNormj1 = (T2/pijiefa)*(pdf(Normal(0,1),(t2j1st))*(cdf(Normal(0,1),((t2i1st)-rho2*(t2j1st))/sqrtrij2)-cdf(Normal(0,1),((t2ist)-rho2*(t2j1st))/sqrtrij2)))
+                        derivNormi = (T2/pijiefa)*(pdf(Normal(0,1),(t2ist))*(cdf(Normal(0,1),((t2jst)-rho2*(t2ist))/sqrtrij2)-cdf(Normal(0,1),((t2j1st)-rho2*(t2ist))/sqrtrij2)))
+                        derivNormj = (T2/pijiefa)*(pdf(Normal(0,1),(t2jst))*(cdf(Normal(0,1),((t2ist)-rho2*(t2jst))/sqrtrij2)-cdf(Normal(0,1),((t2i1st)-rho2*(t2jst))/sqrtrij2)))
+
+                        if isnan(derivNormi1)
+                            derivNormi1 = 0.
+                        end
+                        if isnan(derivNormi)
+                            derivNormi = 0.
+                        end
+                        if isnan(derivNormj1)
+                            derivNormj1 = 0.
+                        end
+                        if isnan(derivNormj)
+                            derivNormj = 0.
+                        end
+
                         
-                    if !(t1i1st == Inf && t1j1st == Inf) 
-                        xni1xnj1c = pdf(MvNormal(zeros(2),cormat1),vcat(t1i1st,t1j1st))
-                        xni1xnj1e = pdf(MvNormal(zeros(2),cormat2),vcat((t2i1st),(t2j1st)))
-                    else
-                        xni1xnj1c = 0.0
-                        xni1xnj1e = 0.0
-                    end
+                        if !(t1ist == -Inf && t1jst == -Inf) 
+                            xnixnjc = pdf(MvNormal(zeros(2),cormat1),vcat(t1ist,t1jst))
+                            xnixnje = pdf(MvNormal(zeros(2),cormat2),vcat((t2ist),(t2jst)))
+                        else                  
+                            xnixnjc = 0.0
+                            xnixnje = 0.0
+                        end
+                            
+                        if !(t1i1st == Inf && t1j1st == Inf) 
+                            xni1xnj1c = pdf(MvNormal(zeros(2),cormat1),vcat(t1i1st,t1j1st))
+                            xni1xnj1e = pdf(MvNormal(zeros(2),cormat2),vcat((t2i1st),(t2j1st)))
+                        else
+                            xni1xnj1c = 0.0
+                            xni1xnj1e = 0.0
+                        end
 
-                    if !(t1i1st == Inf && t1jst == -Inf) 
-                        xni1xnjc = pdf(MvNormal(zeros(2),cormat1),vcat(t1i1st,t1jst))
-                        xni1xnje = pdf(MvNormal(zeros(2),cormat2),vcat((t2i1st),(t2jst)))
-                    else
-                        xni1xnjc = 0.0
-                        xni1xnje = 0.0
-                    end
+                        if !(t1i1st == Inf && t1jst == -Inf) 
+                            xni1xnjc = pdf(MvNormal(zeros(2),cormat1),vcat(t1i1st,t1jst))
+                            xni1xnje = pdf(MvNormal(zeros(2),cormat2),vcat((t2i1st),(t2jst)))
+                        else
+                            xni1xnjc = 0.0
+                            xni1xnje = 0.0
+                        end
 
-                    if !(t1ist == -Inf && t1j1st == Inf) 
-                        xnixnj1c = pdf(MvNormal(zeros(2),cormat1),vcat(t1ist,t1j1st))
-                        xnixnj1e = pdf(MvNormal(zeros(2),cormat2),vcat((t2ist),(t2j1st)))
+                        if !(t1ist == -Inf && t1j1st == Inf) 
+                            xnixnj1c = pdf(MvNormal(zeros(2),cormat1),vcat(t1ist,t1j1st))
+                            xnixnj1e = pdf(MvNormal(zeros(2),cormat2),vcat((t2ist),(t2j1st)))
+                        else
+                            xnixnj1c = 0.0
+                            xnixnj1e = 0.0
+                        end
                     else
-                        xnixnj1c = 0.0
-                        xnixnj1e = 0.0
+                        category = xni + (xnj-1)*c
+                        if !gradient_seen[category]
+                            gradient_cache[category] = pml_gradient_terms(
+                                t1ist,t1i1st,t1jst,t1j1st,t2ist,t2i1st,t2jst,t2j1st,
+                                rho1,rho2,sqrtrij1,sqrtrij2,cormat1,cormat2)
+                            gradient_seen[category] = true
+                        end
+                        (pijicfa, pijiefa, u1, u2, u3, u4, u5, u6, u7, u8, xnixnjc, xnixnje, xni1xnj1c, xni1xnj1e, xni1xnjc, xni1xnje, xnixnj1c, xnixnj1e) = gradient_cache[category]
+                        derivNorm1i1 = (T1/pijicfa)*u1
+                        derivNorm1i = (T1/pijicfa)*u2
+                        derivNorm1j1 = (T1/pijicfa)*u3
+                        derivNorm1j = (T1/pijicfa)*u4
+                        derivNormi1 = (T2/pijiefa)*u5
+                        derivNormj1 = (T2/pijiefa)*u6
+                        derivNormi = (T2/pijiefa)*u7
+                        derivNormj = (T2/pijiefa)*u8
+                        gradtaucfa[xni+1,idx,1] +=  derivNorm1i1/(sig1ij[1])
+                        gradtaucfa[xni,idx,1] += derivNorm1i/(sig1ij[1])
+                        gradtaucfa[xnj+1,idx,2] += derivNorm1j1/(sig1ij[2])
+                        gradtaucfa[xnj,idx,2] += derivNorm1j/(sig1ij[2])
+                        if isnan(derivNormi1)
+                            derivNormi1 = 0.
+                        end
+                        if isnan(derivNormi)
+                            derivNormi = 0.
+                        end
+                        if isnan(derivNormj1)
+                            derivNormj1 = 0.
+                        end
+                        if isnan(derivNormj)
+                            derivNormj = 0.
+                        end
                     end
                     dpidrij1 = (T1/pijicfa)*(xni1xnj1c-xni1xnjc-xnixnj1c+xnixnjc)#*vcat((-((L1j'*Phi.*t1j1st)./(2*sig1sij[2]))),(-((L1i'*Phi.*t1i1st)./(2*sig1sij[1]))))#vcat(L1[j,:]'*Phi,L1[i,:]'*Phi)#
                 

@@ -163,7 +163,7 @@ SEXP C_pmlr_fit(SEXP xS, SEXP covS, SEXP qS, SEXP kS, SEXP cS,
     double latent = dblarg(latentS, "latentmeans");
     int32_t verbose = intarg(verboseS, "verbose");
     int32_t fast = intarg(fastS, "fast");
-    if (fast != 0 && fast != 1) Rf_error("fast must be FALSE or TRUE");
+    if (fast < 0 || fast > 7) Rf_error("Invalid fast flags");
     if (verbose != 0 && verbose != 1) Rf_error("verbose must be FALSE or TRUE");
 
     int32_t seed = intarg(seedS, "seed");

@@ -217,3 +217,26 @@ The original numerical tolerances, optimizer iteration limits, EM stopping
 rules, model dependencies, interface and package version are unchanged.
 The old archive with finite time limits remains separately identified in
 the v0.1.8 release for reproducibility. The modern v0.1.9 release is unaffected.
+
+## Additional optional acceleration (reference version 0.1.8)
+
+`fast_gradient = TRUE` caches unweighted probability and density terms in the
+analytic M-step gradient, for each item pair and observed category combination.
+The original per-person posterior weights, divisions, multiplications and
+accumulation order are retained. `fast_estep = TRUE` caches the unweighted
+bivariate probabilities in the E-step, preserving person-specific mixing
+probabilities and posterior calculations. Both options default to FALSE,
+can be used independently of `fast`, and support mixing covariates. They are
+restricted to `latentmeans = 1, fixthrehsolds = 0`. Cache lifetime is one
+parameter evaluation; neither option changes optimizer or EM tolerances.
+
+```r
+fit <- PMLcfaefa(X, q = 2L, K = 1L, ics = ics,
+                 fast = TRUE, fast_gradient = TRUE, fast_estep = TRUE)
+```
+
+The release workflow checks exact equality of the E-step, objective,
+gradient and EM output, including cases with covariates, before replacing
+the published archive. Test coverage is not a proof of equality for every
+possible dataset or parameter value. The previous no-time-limit build is
+retained in a separately named archive.

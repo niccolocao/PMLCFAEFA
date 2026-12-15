@@ -25,12 +25,18 @@ Base.@ccallable function pmlr_fit_controlled(
         loading_structure = has_l == 1 ? copy(unsafe_wrap(Array, lp, (Int(p), Int(q)); own=false)) : false
         seed >= -1 || throw(ArgumentError("seed must be nonnegative or -1"))
         initial_len >= 0 || throw(ArgumentError("Invalid parametr length"))
+        0 <= fast <= 7 || throw(ArgumentError("Invalid fast flags"))
+        fast != 0 && !(latentmeans == 1 && fixthresholds == 0) &&
+            throw(ArgumentError("Fast options support latentmeans=1 and fixthrehsolds=0 only"))
+        PMLCFAEFA.PML_FAST_GRADIENT[] = (fast & Cint(2)) != 0
+        PMLCFAEFA.PML_FAST_ESTEP[] = (fast & Cint(4)) != 0
+        fast_objective = (fast & Cint(1)) != 0
         if initial_len == 0
             seed >= 0 && Random.seed!(Int(seed))
             result = PMLCFAEFA.PMLcfaefa(
                 X, Int(p), Int(q), Int(K), Int(c), covariates,
                 Float64(tol), Int(maxit), Int(maxrest), Int(replix),
-                Float64(fixthresholds), loading_structure, Float64(latentmeans), false, verbose != 0, fast != 0,
+                Float64(fixthresholds), loading_structure, Float64(latentmeans), false, verbose != 0, fast_objective,
             )
         else
             latentmeans == 1 && fixthresholds == 0 ||
@@ -47,7 +53,7 @@ Base.@ccallable function pmlr_fit_controlled(
             pairsindex = mapreduce(permutedims, hcat, collect(combinations(1:pn, 2))')
             indices = [i + (j-1)*pn for j in 1:kn for i in j:pn]
             PMLCFAEFA.PML_VERBOSE[] = verbose != 0
-            PMLCFAEFA.PML_FAST[] = fast != 0
+            PMLCFAEFA.PML_FAST[] = fast_objective
             PMLCFAEFA.PML_RESTART[] = 1
             seed >= 0 && Random.seed!(Int(seed))
             if verbose != 0
@@ -80,7 +86,7 @@ Base.@ccallable function pmlr_fit(
 )::Cint
     return pmlr_fit_controlled(xp, covp, n, p, q, K, c, ncov, tol,
         maxit, maxrest, replix, fixthresholds, latentmeans, lp,
-        has_l, verbose, fast, Cint(-1), Ptr{Cdouble}(C_NULL), Cint(0))
+        has_l, verbose, Cint(fast != 0), Cint(-1), Ptr{Cdouble}(C_NULL), Cint(0))
 end
 
 Base.@ccallable function pmlr_result_length()::Cint

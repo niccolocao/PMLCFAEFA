@@ -21,6 +21,10 @@ jobs:
         with:
           r-version: 'release'
           use-public-rspm: true
+      - name: Prepare Julia source and test cached E-step and gradient
+        run: |
+          julia --startup-file=no scripts/prepare.jl
+          julia --startup-file=no --project=julia/PMLRBridge scripts/check_fast.jl
       - name: Build bundled library and R package
         run: bash ./scripts/build-linux.sh
       - name: Install package without invoking Julia
@@ -33,6 +37,8 @@ jobs:
           grep -q 'initialization=1/2 stage=draw_parameters' /tmp/pmlcfaefa-smoke.log
           grep -q 'stage=M_step_start' /tmp/pmlcfaefa-smoke.log
           grep -q 'EM branch=EMparsMixlm restart=' /tmp/pmlcfaefa-smoke.log
+      - name: Check R fast options including mixing covariates
+        run: Rscript scripts/check_fast.R
       - name: Upload installable archive
         uses: actions/upload-artifact@v4
         with:
@@ -44,15 +50,15 @@ jobs:
         run: |
           set -euo pipefail
           archive=PMLCFAEFA_0.1.8.tar.gz
-          backup=PMLCFAEFA_0.1.8_with_time_limit.tar.gz
-          candidate=PMLCFAEFA_0.1.8_no_time_limit_candidate.tar.gz
+          backup=PMLCFAEFA_0.1.8_before_extra_fast.tar.gz
+          candidate=PMLCFAEFA_0.1.8_extra_fast_candidate.tar.gz
           release_api="repos/$GITHUB_REPOSITORY/releases/tags/v0.1.8"
           # Upload the tested replacement before changing the existing download.
           cp "$archive" "$candidate"
           gh release upload v0.1.8 "$candidate" --clobber
           old_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8.tar.gz") | .id')
-          backup_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8_with_time_limit.tar.gz") | .id')
-          new_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8_no_time_limit_candidate.tar.gz") | .id')
+          backup_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8_before_extra_fast.tar.gz") | .id')
+          new_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8_extra_fast_candidate.tar.gz") | .id')
           test -n "$new_id"
           if [ -n "$old_id" ]; then
             if [ -z "$backup_id" ]; then
@@ -64,4 +70,4 @@ jobs:
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$new_id" -f name="$archive"
           git tag -f v0.1.8 "$GITHUB_SHA"
           git push origin +refs/tags/v0.1.8:refs/tags/v0.1.8
-          gh release edit v0.1.8 --notes "Reference Julia 1.11.4 environment. All M-step optimizer wall-clock limits are disabled (time_limit = Inf); all other optimization settings and model dependencies are unchanged. The original archive with time limits is retained as PMLCFAEFA_0.1.8_with_time_limit.tar.gz (original source commit 9440e11f9131a02b4b31599f30bfda1ec7cdca0f). Numerical equivalence of fast and slow across all configurations remains to be validated."
+          gh release edit v0.1.8 --notes "Reference Julia 1.11.4 environment. All M-step optimizer wall-clock limits are disabled (time_limit = Inf); all other optimization settings and model dependencies are unchanged. The original archive with time limits is retained as PMLCFAEFA_0.1.8_with_time_limit.tar.gz (original source commit 9440e11f9131a02b4b31599f30bfda1ec7cdca0f). New independent fast_gradient and fast_estep options default to FALSE. Exact equality checks with covariates must pass before publication. The previous no-time-limit archive is preserved as PMLCFAEFA_0.1.8_before_extra_fast.tar.gz (source commit a775dc9f52cd09ee506c7287f8e9256df328a3cb)."

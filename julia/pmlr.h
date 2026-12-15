@@ -8,6 +8,7 @@ int32_t pmlr_fit(const int64_t *x, const double *covariates,
     int32_t n, int32_t p, int32_t q, int32_t k, int32_t c, int32_t ncov,
     double tol, int32_t maxit, int32_t maxrest, int32_t replix,
     double fixthresholds, double latentmeans, const double *loading, int32_t has_loading, int32_t verbose, int32_t fast);
+/* Controlled fast flags: 1=objective, 2=gradient, 4=E-step. */
 int32_t pmlr_fit_controlled(const int64_t *x, const double *covariates,
     int32_t n, int32_t p, int32_t q, int32_t k, int32_t c, int32_t ncov,
     double tol, int32_t maxit, int32_t maxrest, int32_t replix,
