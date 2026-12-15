@@ -30,7 +30,8 @@ typedef void (*init_julia_fn)(int, char **);
 typedef int32_t (*fit_fn)(const int64_t *, const double *,
                          int32_t, int32_t, int32_t, int32_t, int32_t, int32_t,
                          double, int32_t, int32_t, int32_t, double, double,
-                         const double *, int32_t, int32_t, int32_t);
+                         const double *, int32_t, int32_t, int32_t,
+                         int32_t, const double *, int32_t);
 typedef int32_t (*length_fn)(void);
 typedef int32_t (*copy_fn)(double *, int32_t);
 typedef int32_t (*error_fn)(unsigned char *, int32_t);
@@ -92,7 +93,7 @@ SEXP C_pmlr_init(SEXP rootS) {
 #endif
 
     init_julia_ptr = (init_julia_fn)lookup_symbol("init_julia");
-    call_fit = (fit_fn)lookup_symbol("pmlr_fit");
+    call_fit = (fit_fn)lookup_symbol("pmlr_fit_controlled");
     result_length = (length_fn)lookup_symbol("pmlr_result_length");
     copy_result = (copy_fn)lookup_symbol("pmlr_copy_result");
     last_error = (error_fn)lookup_symbol("pmlr_last_error");
@@ -132,7 +133,8 @@ static double dblarg(SEXP arg, const char *label) {
 
 SEXP C_pmlr_fit(SEXP xS, SEXP covS, SEXP qS, SEXP kS, SEXP cS,
                 SEXP tolS, SEXP maxitS, SEXP maxrestS, SEXP replixS,
-                SEXP fixS, SEXP loadingS, SEXP latentS, SEXP verboseS, SEXP fastS) {
+                SEXP fixS, SEXP loadingS, SEXP latentS, SEXP verboseS, SEXP fastS,
+                SEXP seedS, SEXP initialS) {
     if (!initialized)
         Rf_error("Call Julia runtime initialization first");
     if (TYPEOF(xS) != INTSXP && TYPEOF(xS) != REALSXP)
@@ -164,6 +166,20 @@ SEXP C_pmlr_fit(SEXP xS, SEXP covS, SEXP qS, SEXP kS, SEXP cS,
     if (fast != 0 && fast != 1) Rf_error("fast must be FALSE or TRUE");
     if (verbose != 0 && verbose != 1) Rf_error("verbose must be FALSE or TRUE");
 
+    int32_t seed = intarg(seedS, "seed");
+    if (seed < -1) Rf_error("seed must be nonnegative or -1");
+    int32_t initial_len = 0;
+    const double *initial = NULL;
+    if (initialS != R_NilValue) {
+        if (TYPEOF(initialS) != REALSXP || XLENGTH(initialS) < 1 ||
+            XLENGTH(initialS) > INT32_MAX)
+            Rf_error("Invalid parametr vector");
+        initial_len = (int32_t)XLENGTH(initialS);
+        initial = REAL(initialS);
+        for (int32_t i = 0; i < initial_len; ++i)
+            if (!R_FINITE(initial[i])) Rf_error("parametr must be finite");
+    }
+
     R_xlen_t cells = XLENGTH(xS);
     int64_t *x = (int64_t *)R_alloc((size_t)cells, sizeof(int64_t));
     for (R_xlen_t i = 0; i < cells; ++i) {
@@ -185,7 +201,8 @@ SEXP C_pmlr_fit(SEXP xS, SEXP covS, SEXP qS, SEXP kS, SEXP cS,
 
     int32_t status = call_fit(x, REAL(covS), n, p, q, k, c, ncov,
                               tol, maxit, maxrest, replix, fix, latent,
-                              loading, has_loading, verbose, fast);
+                              loading, has_loading, verbose, fast,
+                              seed, initial, initial_len);
     if (status != 0) {
         unsigned char message[4096] = {0};
         last_error(message, (int32_t)sizeof(message));
@@ -205,7 +222,7 @@ SEXP C_pmlr_fit(SEXP xS, SEXP covS, SEXP qS, SEXP kS, SEXP cS,
 
 static const R_CallMethodDef CallEntries[] = {
     {"C_pmlr_init", (DL_FUNC)&C_pmlr_init, 1},
-    {"C_pmlr_fit", (DL_FUNC)&C_pmlr_fit, 14},
+    {"C_pmlr_fit", (DL_FUNC)&C_pmlr_fit, 16},
     {NULL, NULL, 0}
 };
 

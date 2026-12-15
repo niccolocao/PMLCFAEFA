@@ -5,7 +5,7 @@ called **from R without installing Julia on the end user's machine**. The
 Julia source code is maintained in `julia/source/`; the preparation script adapts the
 module import paths and adds a restart limit to the generated compilation copy.
 
-**Status: experimental. Version 0.1.6 calls the compiled Julia model in the R process. A native crash can terminate R or RStudio, and numerical equivalence with the original Julia implementation is not yet validated.** The original
+**Status: experimental. Version 0.1.7 calls the compiled Julia model in the R process. A native crash can terminate R or RStudio, and numerical equivalence with the original Julia implementation is not yet validated.** The original
 algorithms contain a large number of model branches. The initial build targets
 64-bit Linux; Windows and macOS would need separate compiled distributions
 and testing. Do not publish or rely on this package for statistical results
@@ -27,7 +27,7 @@ first. Then execute from the repository root:
 
 ```bash
 ./scripts/build-linux.sh
-R CMD INSTALL PMLCFAEFA_0.1.6.tar.gz
+R CMD INSTALL PMLCFAEFA_0.1.7.tar.gz
 Rscript scripts/smoke.R
 ```
 
@@ -37,12 +37,12 @@ Julia runtime. It may require substantial time, disk, and memory.
 
 ## Installation for an R user without Julia
 
-Transfer `PMLCFAEFA_0.1.6.tar.gz`, generated above or downloaded from the
+Transfer `PMLCFAEFA_0.1.7.tar.gz`, generated above or downloaded from the
 GitHub Actions build artifacts, to a compatible **64-bit Linux** machine.
 Install it using:
 
 ```r
-install.packages("PMLCFAEFA_0.1.6.tar.gz", repos = NULL, type = "source")
+install.packages("PMLCFAEFA_0.1.7.tar.gz", repos = NULL, type = "source")
 library(PMLCFAEFA)
 PMLR_status()
 ```
@@ -91,7 +91,7 @@ does not require a separate Julia installation.
 
 - The R interface supports the main `PMLcfaefa` function, not every export from
   the three Julia modules.
-- The optional `parametr` custom initial vector is not yet exposed.
+- Custom `parametr` initialization is supported for `latentmeans = 1, fixthrehsolds = 0` only.
 - Model calls run inside the current R process. A native crash can terminate R or RStudio.
 - The bundled Julia runtime initializes once per R session.
 - The bridge returns the raw flat vector; validated statistical post-processing
@@ -131,8 +131,8 @@ also consider relative and Aitken differences. The source replaces
 obsolete Optim `f_tol` and `outer_f_tol` settings with supported
 `f_reltol` and `outer_f_reltol` options to suppress repeated warnings.
 
-The native interface has changed. Rebuild and reinstall version 0.1.6;
-the existing v0.1.2 library cannot be used with this interface.
+The native interface has changed. Rebuild and reinstall version 0.1.7;
+older compiled libraries cannot be used with the updated R interface.
 
 ## Optional ordinal pair probability caching (version 0.1.6)
 
@@ -182,3 +182,19 @@ With 42 items, the first initialization can be slow. When the initial E-step
 is in progress, no EM iteration has completed yet. `fast = TRUE` does not
 skip these initializations. The output can be long with
 `verbose = TRUE`.
+
+## Reproducible initialization (version 0.1.7)
+
+Use `seed = 123L` to set Julia's random generator immediately before the
+model call. R's `set.seed()` controls R data generation, not Julia's starts.
+The default `seed = NULL` preserves previous behavior.
+
+For `latentmeans = 1, fixthrehsolds = 0`, pass `parametr = theta0` to
+start EM from the supplied finite numeric vector in the original Julia
+parameter order. The expected length is
+`(c-1)*p + p + q*(q-1)/2 + (c-3)*p + p*K - K*(K-1)/2 + p + K + ncol(ics)`.
+This bypasses random initializations and runs a single EM attempt with
+no random restarts; `replix` and `maxNumRestart` do not affect that attempt.
+The output remains the same raw-vector format, with restart count zero.
+Other branches reject custom vectors rather than silently ignoring them.
+The original Julia EM, E-step, M-step, and optimization settings are unchanged.

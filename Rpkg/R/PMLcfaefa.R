@@ -24,7 +24,7 @@ PMLcfaefa <- function(X, p = ncol(X), q, K, c = max(X),
                       ics = matrix(1, nrow(X), 1), tol = 1e-6,
                       maxit = 1000L, maxNumRestart = 20L, replix = 10L,
                       fixthrehsolds = 0, L_str = FALSE,
-                      latentmeans = 1, parametr = FALSE, verbose = FALSE, fast = FALSE) {
+                      latentmeans = 1, parametr = FALSE, verbose = FALSE, fast = FALSE, seed = NULL) {
   X <- as.matrix(X)
   if (!is.numeric(X) || anyNA(X) || any(!is.finite(X)) ||
       any(X != round(X))) stop("X must contain finite integer-valued categories.", call. = FALSE)
@@ -40,8 +40,10 @@ PMLcfaefa <- function(X, p = ncol(X), q, K, c = max(X),
     stop("fast supports latentmeans=1 and fixthrehsolds=0 only.", call. = FALSE)
   if (!is.logical(verbose) || length(verbose) != 1L || is.na(verbose))
     stop("verbose must be TRUE or FALSE.", call. = FALSE)
-  if (!identical(parametr, FALSE))
-    stop("Custom 'parametr' initialization is not yet supported by the native R interface.", call. = FALSE)
+  if (!is.null(seed) &&
+      (!is.numeric(seed) || length(seed) != 1L || !is.finite(seed) ||
+       seed < 0 || seed > .Machine$integer.max || seed != floor(seed)))
+    stop("seed must be NULL or a nonnegative integer <= .Machine$integer.max.", call. = FALSE)
   if (length(q) != 1L || length(K) != 1L || q < 1 || K < 1 ||
       q != as.integer(q) || K != as.integer(K) || K > p)
     stop("q and K must be valid positive integer factor counts.", call. = FALSE)
@@ -71,11 +73,25 @@ PMLcfaefa <- function(X, p = ncol(X), q, K, c = max(X),
       !(latentmeans %in% c(0, 1, 2)))
     stop("Unsupported latentmeans/fixthrehsolds combination.", call. = FALSE)
 
+  initial <- NULL
+  if (!identical(parametr, FALSE)) {
+    if (!(latentmeans == 1 && fixthrehsolds == 0))
+      stop("Custom parametr supports latentmeans=1 and fixthrehsolds=0 only.", call. = FALSE)
+    npar <- (c-1)*p + p + q*(q-1)/2 + (c-3)*p +
+      p*K - K*(K-1)/2 + p + K + ncol(ics)
+    if (!is.numeric(parametr) || !is.null(dim(parametr)) ||
+        length(parametr) != npar || any(!is.finite(parametr)))
+      stop(sprintf("parametr must be a finite numeric vector of length %d.", npar), call. = FALSE)
+    initial <- as.double(parametr)
+  }
+  seed_arg <- if (is.null(seed)) -1L else as.integer(seed)
+
   .pmlr_initialize()
   raw <- .Call(C_pmlr_fit, X, ics, as.integer(q), as.integer(K),
                as.integer(c), as.double(tol), as.integer(maxit),
                as.integer(maxNumRestart), as.integer(replix),
-               as.double(fixthrehsolds), loading, as.double(latentmeans), as.integer(verbose), as.integer(fast))
+               as.double(fixthrehsolds), loading, as.double(latentmeans), as.integer(verbose), as.integer(fast),
+               seed_arg, initial)
   structure(list(raw = raw, status_code = raw[length(raw) - 1L],
                  restart_count = raw[length(raw)],
                  n = nrow(X), p = ncol(X), q = q, K = K, c = c),
