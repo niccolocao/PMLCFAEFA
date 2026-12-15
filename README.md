@@ -236,7 +236,8 @@ fit <- PMLcfaefa(X, q = 2L, K = 1L, ics = ics,
 ```
 
 The release workflow checks exact equality of the E-step, objective,
-gradient and EM output, including cases with covariates, before replacing
+gradient and EM output against the previous 0.1.8 source and between
+acceleration modes, including cases with covariates, before replacing
 the published archive. Test coverage is not a proof of equality for every
 possible dataset or parameter value. The previous no-time-limit build is
 retained in a separately named archive.

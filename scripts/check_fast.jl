@@ -1,6 +1,14 @@
 using PMLRBridge, Random, LinearAlgebra, Combinatorics
 
 const M = PMLRBridge.PMLCFAEFA
+reference_source = read(`git show a775dc9f52cd09ee506c7287f8e9256df328a3cb:julia/source/PMLCFAEFA.jl`,String)
+reference_source = replace(reference_source,"module PMLCFAEFA" => "module PMLCFAEFA_reference";count=1)
+reference_source = replace(reference_source,"using MixCFAEFA, Sgr," => "using ..MixCFAEFA, ..Sgr,";count=1)
+reference_source = replace(reference_source,"Optim.only_fg!" => "Optim.NLSolversBase.only_fg!")
+Base.include_string(PMLRBridge,reference_source,"PMLCFAEFA_reference.jl")
+const REF = PMLRBridge.PMLCFAEFA_reference
+REF.PML_VERBOSE[] = false
+REF.PML_FAST[] = false
 M.PML_VERBOSE[] = false
 BLAS.set_num_threads(1)
 
@@ -33,6 +41,7 @@ function check_case(c,K,with_covariates)
     for t in (theta,theta .+ 0.015)
         E = e(t,false)
         @assert all(isfinite,E)
+        @assert isequal(E,REF.E_stepMixlm(t,q,K,p,n,c,X,ics,ncov,pairs,L,indices,true)) "Previous E-step differs"
         @assert isequal(E,e(t,true))
         M.PML_FAST_ESTEP[] = false
         ll = M.E_stepMixlm(t,q,K,p,n,c,X,ics,ncov,pairs,L,indices,false)
@@ -45,6 +54,9 @@ function check_case(c,K,with_covariates)
         options!(false,false,false)
         F = M.fglm!(0.0,G,x,X,T,p,q,K,c,n,pairs,L,indices,nothing)
         @assert isfinite(F) && all(isfinite,G)
+        Gref = zeros(length(x))
+        Fref = REF.fglm!(0.0,Gref,x,X,T,p,q,K,c,n,pairs,L,indices,nothing)
+        @assert isequal(F,Fref) && isequal(G,Gref) "Previous objective or gradient differs"
         for objective in (false,true), gradient in (false,true)
             options!(objective,gradient,false)
             G2 = zeros(length(x))
@@ -64,6 +76,9 @@ function check_case(c,K,with_covariates)
     for maxit in (1,3)
         reference = fit((false,false,false),maxit,1e-2)
         @assert all(isfinite,reference)
+        Random.seed!(123)
+        old = REF.EMparsMixlm(copy(theta),1e-2,X,p,q,K,c,ics,ncov,maxit,L,indices,pairs)
+        @assert isequal(reference,old) "Previous EM differs"
         for flags in ((true,false,false),(false,true,false),(false,false,true),(true,true,true))
             @assert isequal(reference,fit(flags,maxit,1e-2)) "EM result differs"
         end
