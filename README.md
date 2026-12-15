@@ -209,3 +209,11 @@ The build instantiates the manifest without updating it. PackageCompiler
 reference environment are not bundled. The statistical source, native bridge,
 R interface and result format are unchanged from 0.1.7. Numerical agreement
 with the reference environment must still be verified.
+
+## Reference release 0.1.8: no optimizer time limit
+
+All active M-step Optim.Options calls explicitly set `time_limit = Inf`.
+The original numerical tolerances, optimizer iteration limits, EM stopping
+rules, model dependencies, interface and package version are unchanged.
+The old archive with finite time limits remains separately identified in
+the v0.1.8 release for reproducibility. The modern v0.1.9 release is unaffected.

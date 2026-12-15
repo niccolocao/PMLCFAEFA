@@ -1592,9 +1592,9 @@ function M_parsMix(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it,time
 
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fg!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min ,Optim.Options(iterations=1000,f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0))
+        par = optimize(Optim.only_fg!((F,G,x)->fg!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fg!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fg!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     end 
 
 
@@ -2677,9 +2677,9 @@ function M_parsMixlm(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it,ti
     end
 
     if it == 1
-        par = optimize(Optim.only_fg!(fg!),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(show_trace=PML_VERBOSE[], show_every=1, f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min ,Optim.Options(iterations=1000,f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0))
+        par = optimize(Optim.only_fg!(fg!),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(show_trace=PML_VERBOSE[], show_every=1, f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!(fg!),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(show_trace=PML_VERBOSE[], show_every=1, f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!(fg!),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(show_trace=PML_VERBOSE[], show_every=1, f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     end 
 
     # func = TwiceDifferentiable((x)->pmllastlm(x,X,T,p,q,K,c,n,pairsindex,L_str,indices),(G,x)->fun_grad!(G, x,X,T,p,q,K,c,n,pairsindex,L_str,indices),theta_init; autodiff=:forward);
@@ -4114,9 +4114,9 @@ function M_parsMixlmbin(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it
 
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fglmbin!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min ,Optim.Options(iterations=1000,f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0))
+        par = optimize(Optim.only_fg!((F,G,x)->fglmbin!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fglmbin!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fglmbin!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     end 
 
     # func = TwiceDifferentiable((x)->pmllastlmbin(x,X,T,p,q,K,c,n,pairsindex,L_str,indices),(G,x)->fun_grad!(G, x,X,T,p,q,K,c,n,pairsindex,L_str,indices),theta_init; autodiff=:forward);
@@ -4813,9 +4813,9 @@ function M_parsMixinv(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it,t
 
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fginv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min ,Optim.Options(iterations=1000,f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0))
+        par = optimize(Optim.only_fg!((F,G,x)->fginv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fginv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fginv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     end 
 
 
@@ -6224,9 +6224,9 @@ function M_parsMixthinv(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it
 
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgthinv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min ,Optim.Options(iterations=1000,f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0))
+        par = optimize(Optim.only_fg!((F,G,x)->fgthinv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgthinv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgthinv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     end 
 
 
@@ -7360,9 +7360,9 @@ function M_parsMixlminv(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it
 
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fglminv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min ,Optim.Options(iterations=1000,f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0))
+        par = optimize(Optim.only_fg!((F,G,x)->fglminv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fglminv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fglminv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     end 
 
 
@@ -7900,9 +7900,9 @@ function M_parsMixl2inv(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it
 
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgl2inv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min ,Optim.Options(iterations=1000,f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0))
+        par = optimize(Optim.only_fg!((F,G,x)->fgl2inv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgl2inv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgl2inv!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06, time_limit = Inf))
     end 
 
 
@@ -9835,9 +9835,9 @@ function M_parsMixth(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it,ti
     ub=vec(vcat(fill(5.1,trsi),fill(1.,p),fill(1.,Int((q*(q-1))/2)),fill(7.,trs),fill(Inf,Int(p*K-K*(K-1)/2)),fill(Inf,p),fill(10.,p)));    
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgth!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgth!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgth!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 1200.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgth!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     end 
 
     
@@ -10356,9 +10356,9 @@ function M_parsMixonlyth(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,i
     ub=vec(vcat(fill(5.1,trsi),fill(1.,p),fill(1.,Int((q*(q-1))/2)),fill(Inf,Int(p*K-K*(K-1)/2)),fill(Inf,p),fill(10.,p)));    
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 1200.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     end 
 
     
@@ -10880,9 +10880,9 @@ function M_parsMixonlyth01(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices
     ub=vec(vcat(fill(5.1,trsi),fill(1.,p),fill(1.,Int((q*(q-1))/2)),fill(Inf,Int(p*K-K*(K-1)/2)),fill(Inf,p),fill(10.,p)));    
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth01!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth01!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth01!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 1200.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth01!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     end 
 
     
@@ -11420,9 +11420,9 @@ function M_parsMixonlyth01intercCFA(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_st
     ub=vec(vcat(fill(5.1,trsi),fill(1.,p),fill(1.,Int((q*(q-1))/2)),fill(5.,p),fill(Inf,Int(p*K-K*(K-1)/2)),fill(Inf,p),fill(10.,p)));    
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth01intercCFA!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth01intercCFA!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth01intercCFA!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 1200.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth01intercCFA!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     end 
 
     
@@ -11954,9 +11954,9 @@ function M_parsMixonlyth0intercCFA(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str
     ub=vec(vcat(fill(5.1,trsi),fill(1.,p),fill(1.,Int((q*(q-1))/2)),fill(5.,p),fill(Inf,Int(p*K-K*(K-1)/2)),fill(Inf,p),fill(10.,p)));    
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth0intercCFA!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth0intercCFA!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth0intercCFA!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 1200.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgonlyth0intercCFA!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     end 
 
     
@@ -12474,9 +12474,9 @@ function M_parsMixthefa(T,theta,X,n,p,q,K,c,ics,ncov,pairsindex,L_str,indices,it
     ub=vec(vcat(fill(5.1,trsi),fill(1.,p),fill(1.,Int((q*(q-1))/2)),fill(7.,trs),fill(Inf,Int(p*K-K*(K-1)/2)),fill(Inf,p),fill(10.,p)));    
     par = zeros(Float64,size(lb))
     if it == 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgthefa!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 300.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgthefa!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     elseif it > 1
-        par = optimize(Optim.only_fg!((F,G,x)->fgthefa!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = 1200.0)) #20 min
+        par = optimize(Optim.only_fg!((F,G,x)->fgthefa!(F,G,x,X,T,p,q,K,c,n,pairsindex,L_str,indices)),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(f_reltol=1.0000e-06,outer_f_reltol=1.0000e-06,time_limit = Inf))
     end 
     # if it == 1
     #     par = optimize((x)->pmlthefa(x,X,T,p,q,K,c,n,pairsindex,L_str,indices),lb,ub,theta_init,Fminbox(LBFGS()),Optim.Options(time_limit = 300.0);autodiff=:forward)#20 min

@@ -3,7 +3,7 @@ name: Build Julia library and R package (Linux)
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: ['release/0.1.8']
     paths:
       - '.github/workflows/build-linux.yml'
 
@@ -42,5 +42,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v0.1.8 >/dev/null 2>&1 || gh release create v0.1.8 --target "$GITHUB_SHA" --title "PMLCFAEFA 0.1.8 (Linux)" --notes "Experimental Linux R package with in-process Julia; native faults may crash R. Numerical equivalence is not yet validated."
-          gh release upload v0.1.8 PMLCFAEFA_0.1.8.tar.gz --clobber
+          set -euo pipefail
+          archive=PMLCFAEFA_0.1.8.tar.gz
+          backup=PMLCFAEFA_0.1.8_with_time_limit.tar.gz
+          candidate=PMLCFAEFA_0.1.8_no_time_limit_candidate.tar.gz
+          release_api="repos/$GITHUB_REPOSITORY/releases/tags/v0.1.8"
+          # Upload the tested replacement before changing the existing download.
+          cp "$archive" "$candidate"
+          gh release upload v0.1.8 "$candidate" --clobber
+          old_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8.tar.gz") | .id')
+          backup_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8_with_time_limit.tar.gz") | .id')
+          new_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8_no_time_limit_candidate.tar.gz") | .id')
+          test -n "$new_id"
+          if [ -n "$old_id" ]; then
+            if [ -z "$backup_id" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$old_id" -f name="$backup"
+            else
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old_id"
+            fi
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$new_id" -f name="$archive"
+          git tag -f v0.1.8 "$GITHUB_SHA"
+          git push origin +refs/tags/v0.1.8:refs/tags/v0.1.8
+          gh release edit v0.1.8 --notes "Reference Julia 1.11.4 environment. All M-step optimizer wall-clock limits are disabled (time_limit = Inf); all other optimization settings and model dependencies are unchanged. The original archive with time limits is retained as PMLCFAEFA_0.1.8_with_time_limit.tar.gz (original source commit 9440e11f9131a02b4b31599f30bfda1ec7cdca0f). Numerical equivalence of fast and slow across all configurations remains to be validated."
