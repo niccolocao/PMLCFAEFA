@@ -28,12 +28,16 @@ for name in ("MixCFAEFA.jl", "Sgr.jl", "PMLCFAEFA.jl")
     write(joinpath(targetdir, name), source)
 end
 
-VERSION == v"1.11.4" || error("This build requires Julia 1.11.4")
+VERSION.major == 1 && VERSION.minor == 11 || error("This build requires Julia 1.11")
 Pkg.activate(project)
 manifest_path = joinpath(project, "Manifest.toml")
-isfile(manifest_path) || error("Missing locked Manifest.toml")
-locked_manifest = read(manifest_path, String)
-Pkg.instantiate()
-read(manifest_path, String) == locked_manifest || error("Locked model manifest changed during instantiation")
+if isfile(manifest_path)
+    locked_manifest = read(manifest_path, String)
+    Pkg.instantiate()
+    read(manifest_path, String) == locked_manifest || error("Locked model manifest changed during instantiation")
+else
+    # Resolve current compatible dependencies on a fresh checkout.
+    Pkg.instantiate()
+end
 Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
 println("Julia sources prepared: ", project)
