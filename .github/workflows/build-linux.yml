@@ -1,15 +1,14 @@
-name: Build Julia library and R package (Linux)
+name: Build and verify general PMLCFAEFA 0.2.0
 
 on:
   workflow_dispatch:
   push:
-    branches: ['release/0.1.8']
-    paths:
-      - '.github/workflows/build-linux.yml'
+    branches: ['development/0.2.0']
 
 jobs:
-  build-linux:
+  build-general:
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
@@ -23,53 +22,32 @@ jobs:
         with:
           r-version: 'release'
           use-public-rspm: true
-      - name: Prepare Julia source and test cached E-step and gradient
+      - name: Validate Julia reference likelihood and analytic gradients
         run: |
           julia --startup-file=no scripts/prepare.jl
-          julia --startup-file=no --project=julia/PMLRBridge scripts/check_fast.jl
-      - name: Build bundled library and R package
-        run: bash ./scripts/build-linux.sh
-      - name: Install package without invoking Julia
-        run: R CMD INSTALL PMLCFAEFA_0.1.8.tar.gz
-      - name: Run an actual model in the R process and verify init logging
-        shell: bash
-        run: |
-          set -o pipefail
-          Rscript scripts/smoke.R | tee /tmp/pmlcfaefa-smoke.log
-          grep -q 'initialization=1/2 stage=draw_parameters' /tmp/pmlcfaefa-smoke.log
-          grep -q 'stage=M_step_start' /tmp/pmlcfaefa-smoke.log
-          grep -q 'EM branch=EMparsMixlm restart=' /tmp/pmlcfaefa-smoke.log
-      - name: Check R fast options including mixing covariates
-        run: Rscript scripts/check_fast.R
-      - name: Upload installable archive
+          julia --startup-file=no --project=julia/PMLRBridge scripts/check_general.jl
+      - name: Build native Linux package
+        run: bash scripts/build-linux.sh
+      - name: Install compiled R package
+        run: R CMD INSTALL PMLCFAEFA_0.2.0.tar.gz
+      - name: Test model specification and robust inference in R
+        run: Rscript scripts/check_general.R
+      - name: Smoke-test Monte Carlo validation script
+        run: PML_B=2 PML_N=120 Rscript scripts/simulation_general.R
+      - name: Upload compiled archive and simulation smoke output
         uses: actions/upload-artifact@v4
         with:
-          name: PMLCFAEFA-linux-r-package
-          path: PMLCFAEFA_0.1.8.tar.gz
-      - name: Publish Linux archive on GitHub Releases
+          name: PMLCFAEFA-0.2.0-development
+          path: |
+            PMLCFAEFA_0.2.0.tar.gz
+            simulation_general_results.csv
+            simulation_general_summary.csv
+      - name: Publish verified development prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          archive=PMLCFAEFA_0.1.8.tar.gz
-          backup=PMLCFAEFA_0.1.8_before_extra_fast.tar.gz
-          candidate=PMLCFAEFA_0.1.8_extra_fast_candidate.tar.gz
-          release_api="repos/$GITHUB_REPOSITORY/releases/tags/v0.1.8"
-          # Upload the tested replacement before changing the existing download.
-          cp "$archive" "$candidate"
-          gh release upload v0.1.8 "$candidate" --clobber
-          old_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8.tar.gz") | .id')
-          backup_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8_before_extra_fast.tar.gz") | .id')
-          new_id=$(gh api "$release_api" --jq '.assets[] | select(.name == "PMLCFAEFA_0.1.8_extra_fast_candidate.tar.gz") | .id')
-          test -n "$new_id"
-          if [ -n "$old_id" ]; then
-            if [ -z "$backup_id" ]; then
-              gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$old_id" -f name="$backup"
-            else
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old_id"
-            fi
-          fi
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$new_id" -f name="$archive"
-          git tag -f v0.1.8 "$GITHUB_SHA"
-          git push origin +refs/tags/v0.1.8:refs/tags/v0.1.8
-          gh release edit v0.1.8 --notes "Reference Julia 1.11.4 environment. All M-step optimizer wall-clock limits are disabled (time_limit = Inf); all other optimization settings and model dependencies are unchanged. The original archive with time limits is retained as PMLCFAEFA_0.1.8_with_time_limit.tar.gz (original source commit 9440e11f9131a02b4b31599f30bfda1ec7cdca0f). New independent fast_gradient and fast_estep options default to FALSE. Exact equality checks with covariates must pass before publication. The previous no-time-limit archive is preserved as PMLCFAEFA_0.1.8_before_extra_fast.tar.gz (source commit a775dc9f52cd09ee506c7287f8e9256df328a3cb)."
+          tag="v0.2.0-rc-$GITHUB_RUN_ID"
+          gh release create "$tag" PMLCFAEFA_0.2.0.tar.gz \
+            --target "$GITHUB_SHA" --prerelease --title "PMLCFAEFA 0.2.0 development candidate" \
+            --notes "Automated numerical and R interface regression tests passed. Full Monte Carlo validation is still required; not a stable scientific release."

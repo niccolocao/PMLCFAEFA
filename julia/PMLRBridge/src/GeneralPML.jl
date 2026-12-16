@@ -43,7 +43,7 @@ struct Plan
     cholmode::Vector{Bool}
 end
 
-function Plan(p,c,q,K,ncov,ids,fixed,kinds,order,lo,hi,pred,cholmode)
+function Plan(p,c,q::Int,K::Int,ncov::Int,ids,fixed,kinds,order,lo,hi,pred,cholmode)
     offsets=cumsum(vcat(0,c .- 1))
     blocks,beta,ns=layouts(p,q,K,offsets[end],ncov)
     length(ids)==length(fixed)==ns || error("Invalid natural parameter layout")
@@ -51,7 +51,7 @@ function Plan(p,c,q,K,ncov,ids,fixed,kinds,order,lo,hi,pred,cholmode)
     all(i->0<=i<=d,ids) || error("Invalid parameter IDs")
     length(lo)==length(hi)==length(pred)==d || error("Invalid threshold plan")
     length(cholmode)==4 || error("Invalid covariance modes")
-    Plan(p,c,offsets,blocks,beta,ids,fixed,kinds,order,lo,hi,pred,cholmode)
+    Plan(p,c,offsets,blocks,beta,ids,fixed,kinds,order,lo,hi,pred,Vector{Bool}(cholmode))
 end
 
 # Stable evaluation of the existing logistic mixing link.
@@ -249,7 +249,7 @@ struct Data
     pairs::Vector{PairData}
 end
 
-function Data(X,ics,c)
+function Data(X,ics,c::AbstractVector{<:Integer})
     n,p=size(X)
     size(ics,1)==n && length(c)==p && all(isfinite,ics) || error("Invalid dimensions or covariates")
     all(j->all(x->0<=x<=c[j],X[:,j]),1:p) || error("Invalid category")
