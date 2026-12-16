@@ -529,7 +529,9 @@ function bfgs_options(inner_maxit; gtol=nothing)
     Optim.Options(iterations=inner_maxit,time_limit=Inf,show_trace=false,g_abstol=gtol)
 end
 
-function one_em(a0,pl,D;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=nothing,
+relative_ll_change(old,new)=abs(new-old)/max(1.0,abs(old))
+
+function one_em(a0,pl,D;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
                 fast=true,fast_gradient=true,fast_estep=true,verbose=false)
     a=copy(a0)
     E=evaluate(a,pl,D;posterior=true,fast_estep)
@@ -572,15 +574,16 @@ function one_em(a0,pl,D;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=nothing,
             break
         end
         δ=next.ll-E.ll
+        dev=relative_ll_change(E.ll,next.ll)
         push!(inner,Optim.converged(opt) ? 1. : 0.)
         if !isfinite(δ) || δ < -1e-10
             status=3
             break
         end
         a=copy(cand); E=next; push!(trace,E.ll)
-        verbose && println("EM iter=",it," logCL=",E.ll," delta=",δ,
+        verbose && println("EM iter=",it," logCL=",E.ll," delta=",δ," relative_change=",dev,
                            " BFGS converged=",Optim.converged(opt))
-        if abs(δ)<=tol
+        if dev<=tol
             status=Optim.converged(opt) ? 0 : 4
             break
         end
@@ -588,7 +591,7 @@ function one_em(a0,pl,D;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=nothing,
     (;a,status,trace,inner,ll=E.ll)
 end
 
-function fit(pl,D,a0;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=nothing,
+function fit(pl,D,a0;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
              nstarts=1,seed=-1,fast=true,fast_gradient=true,fast_estep=true,
              verbose=false,inference=true,max_id_rows=20000)
     rng=seed<0 ? Random.default_rng() : MersenneTwister(seed)

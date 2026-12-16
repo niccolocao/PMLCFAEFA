@@ -1,7 +1,7 @@
 # General estimator and the structured R result.
 pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
                     categories=NULL, missing=c("pairwise","listwise"),
-                    tol=1e-6,maxit=1000L,inner_maxit=1000L,gtol=NULL,
+                    tol=1e-9,maxit=1000L,inner_maxit=1000L,gtol=NULL,
                     nstarts=1L,start=NULL,seed=NULL,verbose=FALSE,
                     fast=TRUE,fast_gradient=TRUE,fast_estep=TRUE,
                     inference=TRUE,level=.95,max_id_rows=50000L) {
@@ -123,7 +123,8 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
       optim_gradient_override=gtol,
       fast=fast,fast_gradient=fast_gradient,fast_estep=fast_estep),
     timing=list(fit=header[14],inference=header[15],total=proc.time()[["elapsed"]]-tm),
-    profile=list(loglik=trace,iterations=nit,best_start=best_start,
+    profile=list(loglik=trace,relative_change=abs(diff(trace))/pmax(1,abs(head(trace,-1L))),
+                 iterations=nit,best_start=best_start,
                  attempted_starts=attempted,inner_convergence=inner),
     diagnostics=diagnostics,
     .internal=list(compiler=C,data=D,natural=b,jacobian=J,level=level)),

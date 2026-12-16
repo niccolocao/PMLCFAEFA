@@ -9,7 +9,7 @@ pml_class(Lambda, Phi, Psi, Tau, kappa = NULL, nu = NULL,
 pml_model(classes, beta = NULL, beta_labels = NULL, beta_start = NULL)
 pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
         categories = NULL, missing = c("pairwise", "listwise"),
-        tol = 1e-6, maxit = 1000L, inner_maxit = 1000L,
+        tol = 1e-9, maxit = 1000L, inner_maxit = 1000L,
         gtol = NULL, nstarts = 1L, start = NULL, seed = NULL,
         verbose = FALSE, fast = TRUE, fast_gradient = TRUE,
         fast_estep = TRUE, inference = TRUE, level = .95,
@@ -33,7 +33,7 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{ics}{Complete numeric mixing design, including an intercept if desired.}
 \item{categories}{Integer category count for each item; inferred from observed maxima if omitted.}
 \item{missing}{Available pairs or complete cases.}
-\item{tol}{Absolute EM composite log-likelihood tolerance.}
+\item{tol}{Relative EM observed composite log-likelihood tolerance, defined as the absolute change divided by the maximum of one and the absolute previous value. The final M-step must also converge.}
 \item{maxit}{Maximum number of EM iterations.}
 \item{inner_maxit}{Maximum BFGS iterations per M-step.}
 \item{gtol}{Optional BFGS absolute gradient tolerance override; NULL uses the Optim default. All other BFGS tolerances use Optim defaults.}

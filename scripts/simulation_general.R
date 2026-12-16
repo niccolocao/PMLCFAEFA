@@ -38,7 +38,7 @@ for (scenario in c("null","alternative")) for (r in seq_len(B)) {
     tau<-if(g[i])Tau1 else Tau2
     for(j in seq_len(p))Y[i,j]<-findInterval(u[j],tau[[j]])+1L
   }
-  fit<-tryCatch(pml_fit(Y,model,z,categories=cats,tol=1e-5,maxit=500L,
+  fit<-tryCatch(pml_fit(Y,model,z,categories=cats,tol=1e-9,maxit=500L,
                         seed=r),error=function(e)e)
   ok<-inherits(fit,"pml_general_fit")&&fit$conv==0L&&fit$diagnostics$inference_valid
   if(inherits(fit,"pml_general_fit")){

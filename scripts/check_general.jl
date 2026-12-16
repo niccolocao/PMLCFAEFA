@@ -3,6 +3,11 @@ const G=PMLRBridge.GeneralPML
 const OLD=PMLRBridge.PMLCFAEFA
 BLAS.set_num_threads(1)
 
+@assert isapprox(G.relative_ll_change(-400000.,-399999.9996),1e-9;rtol=1e-6)
+@assert G.relative_ll_change(0.,0.)==0.
+@assert G.relative_ll_change(-0.5,-0.25)==0.25
+@assert isapprox(G.relative_ll_change(-400.,-399.9996),G.relative_ll_change(-400000.,-399999.6);rtol=1e-6)
+
 # Use the locked Optim defaults unless the user explicitly overrides gtol.
 let default=G.Optim.Options(), actual=G.bfgs_options(1000)
     for key in (:x_abstol,:x_reltol,:f_abstol,:f_reltol,:g_abstol,:g_reltol)

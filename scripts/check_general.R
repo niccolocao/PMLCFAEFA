@@ -25,7 +25,7 @@ CFA<-pml_class(L1,matrix(1,1,1),R1,Tau)
 EFA<-pml_class(L2,matrix(1,1,1),R2,Tau)
 model<-pml_model(list(CFA=CFA,EFA=EFA))
 opts<-list(X=Y,model=model,ics=z,categories=c(3,4,2,3),seed=32L,
-           tol=1e-7,maxit=500L,inner_maxit=100L)
+           tol=1e-10,maxit=500L,inner_maxit=100L)
 slow<-do.call(pml_fit,c(opts,list(fast=FALSE,fast_gradient=FALSE,fast_estep=FALSE)))
 fast<-do.call(pml_fit,c(opts,list(fast=TRUE,fast_gradient=TRUE,fast_estep=TRUE)))
 stopifnot(slow$conv==0L,fast$conv==0L,

@@ -9,8 +9,10 @@ composite likelihood. The CFA class has simple structure; the EFA class has
 user-specified loading constraints. The R interface uses the bundled Julia
 runtime approach of 0.1.8. The general EM uses BFGS without a wall-clock limit.
 The inner optimizer uses Optim's native default tolerances, unless the user
-explicitly supplies gtol. The EM absolute log-likelihood tolerance remains
-1e-6 by default.
+explicitly supplies gtol. The EM stops when abs(new_logCL - old_logCL) / max(1, abs(old_logCL))
+is at most tol (default 1e-9), with a converged final M-step. This is
+relative, not absolute; previously specified absolute tolerances should
+be reconsidered. The profile includes relative_change for each accepted EM step.
 
 ## Installation
 
