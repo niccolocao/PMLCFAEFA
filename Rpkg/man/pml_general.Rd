@@ -10,7 +10,7 @@ pml_model(classes, beta = NULL, beta_labels = NULL, beta_start = NULL)
 pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
         categories = NULL, missing = c("pairwise", "listwise"),
         tol = 1e-6, maxit = 1000L, inner_maxit = 1000L,
-        gtol = 1e-6, nstarts = 1L, start = NULL, seed = NULL,
+        gtol = NULL, nstarts = 1L, start = NULL, seed = NULL,
         verbose = FALSE, fast = TRUE, fast_gradient = TRUE,
         fast_estep = TRUE, inference = TRUE, level = .95,
         max_id_rows = 50000L)
@@ -36,7 +36,7 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{tol}{Absolute EM composite log-likelihood tolerance.}
 \item{maxit}{Maximum number of EM iterations.}
 \item{inner_maxit}{Maximum BFGS iterations per M-step.}
-\item{gtol}{BFGS absolute gradient tolerance.}
+\item{gtol}{Optional BFGS absolute gradient tolerance override; NULL uses the Optim default. All other BFGS tolerances use Optim defaults.}
 \item{nstarts}{Number of starting points.}
 \item{seed}{Julia random seed or NULL.}
 \item{verbose}{Print EM diagnostics.}

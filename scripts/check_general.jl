@@ -3,6 +3,16 @@ const G=PMLRBridge.GeneralPML
 const OLD=PMLRBridge.PMLCFAEFA
 BLAS.set_num_threads(1)
 
+# Use the locked Optim defaults unless the user explicitly overrides gtol.
+let default=G.Optim.Options(), actual=G.bfgs_options(1000)
+    for key in (:x_abstol,:x_reltol,:f_abstol,:f_reltol,:g_abstol,:g_reltol)
+        @assert getproperty(default,key)==getproperty(actual,key)
+    end
+    @assert actual.time_limit==Inf
+    @assert G.bfgs_options(1000;gtol=1e-7).g_abstol==1e-7
+    println("Verified Optim default tolerances: ",actual)
+end
+
 # Reference model with the exact natural parameter ordering of 0.1.8.
 n,p,q,K,c=16,6,2,1,4
 Random.seed!(413)

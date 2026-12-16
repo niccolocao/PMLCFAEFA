@@ -8,6 +8,9 @@ The package estimates two-class mixtures of ordinal factor models by pairwise
 composite likelihood. The CFA class has simple structure; the EFA class has
 user-specified loading constraints. The R interface uses the bundled Julia
 runtime approach of 0.1.8. The general EM uses BFGS without a wall-clock limit.
+The inner optimizer uses Optim's native default tolerances, unless the user
+explicitly supplies gtol. The EM absolute log-likelihood tolerance remains
+1e-6 by default.
 
 ## Installation
 

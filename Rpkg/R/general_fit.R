@@ -1,7 +1,7 @@
 # General estimator and the structured R result.
 pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
                     categories=NULL, missing=c("pairwise","listwise"),
-                    tol=1e-6,maxit=1000L,inner_maxit=1000L,gtol=1e-6,
+                    tol=1e-6,maxit=1000L,inner_maxit=1000L,gtol=NULL,
                     nstarts=1L,start=NULL,seed=NULL,verbose=FALSE,
                     fast=TRUE,fast_gradient=TRUE,fast_estep=TRUE,
                     inference=TRUE,level=.95,max_id_rows=50000L) {
@@ -10,7 +10,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   scalar_num <- function(x) is.numeric(x)&&length(x)==1L&&is.finite(x)&&x>0
   scalar_int <- function(x) scalar_num(x)&&x==floor(x)&&x<=.Machine$integer.max
   scalar_flag <- function(x) is.logical(x)&&length(x)==1L&&!is.na(x)
-  if (!all(vapply(list(tol,gtol),scalar_num,logical(1))) ||
+  if (!scalar_num(tol) || (!is.null(gtol) && !scalar_num(gtol)) ||
       !all(vapply(list(maxit,inner_maxit,nstarts,max_id_rows),scalar_int,logical(1))) ||
       !all(vapply(list(verbose,fast,fast_gradient,fast_estep,inference),scalar_flag,logical(1))) ||
       !scalar_num(level)||level>=1)
@@ -36,7 +36,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   pred <- unlist(lapply(C$pred,function(x)c(length(x),x)),use.names=FALSE)
   request <- as.double(c(20200,n,p,C$q,C$K,ncol(D$ics),d,ns,
     maxit,inner_maxit,nstarts,if(is.null(seed)) -1 else seed,
-    tol,gtol,fast,fast_gradient,fast_estep,verbose,inference,max_id_rows,
+    tol,if(is.null(gtol)) -1 else gtol,fast,fast_gradient,fast_estep,verbose,inference,max_id_rows,
     D$c,as.vector(X0),as.vector(D$ics),C$ids,C$fixed,C$kinds,C$lo,C$hi,
     length(C$order),C$order,pred,C$cholmode,C$a))
   .pmlr_initialize()
@@ -120,6 +120,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
               npar=d,npairs=np,n_original=D$n0),
     structure=list(model=model,parameter_table=C$tab,missing=missing,
       used_rows=D$keep,pairs=D$pairs,optimizer="BFGS",
+      optim_gradient_override=gtol,
       fast=fast,fast_gradient=fast_gradient,fast_estep=fast_estep),
     timing=list(fit=header[14],inference=header[15],total=proc.time()[["elapsed"]]-tm),
     profile=list(loglik=trace,iterations=nit,best_start=best_start,

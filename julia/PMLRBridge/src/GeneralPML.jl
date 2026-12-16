@@ -522,7 +522,14 @@ function identification(a,pl,D; maxrows=20000)
     (count(>(tol),s),complete,s)
 end
 
-function one_em(a0,pl,D;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=1e-6,
+function bfgs_options(inner_maxit; gtol=nothing)
+    if gtol === nothing
+        return Optim.Options(iterations=inner_maxit,time_limit=Inf,show_trace=false)
+    end
+    Optim.Options(iterations=inner_maxit,time_limit=Inf,show_trace=false,g_abstol=gtol)
+end
+
+function one_em(a0,pl,D;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=nothing,
                 fast=true,fast_gradient=true,fast_estep=true,verbose=false)
     a=copy(a0)
     E=evaluate(a,pl,D;posterior=true,fast_estep)
@@ -548,8 +555,7 @@ function one_em(a0,pl,D;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=1e-6,
         end
         opt=try
             optimize(Optim.NLSolversBase.only_fg!(fg!),a,BFGS(),
-                Optim.Options(iterations=inner_maxit,g_abstol=gtol,f_reltol=1e-10,
-                    time_limit=Inf,show_trace=false))
+                bfgs_options(inner_maxit;gtol))
         catch err
             if err isa DomainError || err isa PosDefException || err isa AssertionError || occursin("LineSearch",string(typeof(err)))
                 status=2
@@ -582,7 +588,7 @@ function one_em(a0,pl,D;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=1e-6,
     (;a,status,trace,inner,ll=E.ll)
 end
 
-function fit(pl,D,a0;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=1e-6,
+function fit(pl,D,a0;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=nothing,
              nstarts=1,seed=-1,fast=true,fast_gradient=true,fast_estep=true,
              verbose=false,inference=true,max_id_rows=20000)
     rng=seed<0 ? Random.default_rng() : MersenneTwister(seed)
@@ -640,7 +646,9 @@ function read_request(v)
     magic,n,p,q,K,ncov,d,ns,maxit,inner,nstarts,seed=header
     magic==20200 || error("Incompatible general model request")
     controls=take(8)
-    tol,gtol=controls[1:2]
+    tol=controls[1]
+    gtol=controls[2]==-1 ? nothing : controls[2]
+    gtol === nothing || (isfinite(gtol) && gtol>0) || error("Invalid gradient tolerance override")
     fast,fg,fe,verbose,inference=Bool.(Int.(controls[3:7]))
     max_id_rows=Int(controls[8])
     c=ints(p)
