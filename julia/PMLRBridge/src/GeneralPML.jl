@@ -122,6 +122,92 @@ function decode(a,pl::Plan)
     b
 end
 
+# Exact Jacobian of the permitted parameter transformations. The max of
+# predecessor thresholds is piecewise smooth; ties between distinct active
+# predecessors are reported separately for inference.
+function decode_jacobian(a,pl)
+    d=length(a)
+    z=zeros(d);Dz=zeros(d,d)
+    nonsmooth=false
+    for k in 1:d
+        if pl.kinds[k]==0
+            z[k]=a[k];Dz[k,k]=1.
+        elseif pl.kinds[k]==1
+            z[k]=exp(a[k]);Dz[k,k]=z[k]
+        end
+    end
+    for k in pl.order
+        l=pl.lo[k];u=pl.hi[k];active=0
+        for j in pl.pred[k]
+            if z[j]>l
+                l=z[j];active=j
+            elseif z[j]==l && active!=j
+                v=active==0 ? zeros(d) : Dz[active,:]
+                nonsmooth |= any(v .!= Dz[j,:])
+            end
+        end
+        dl=active==0 ? zeros(d) : Dz[active,:]
+        if isfinite(l)&&isfinite(u)
+            w=logistic(a[k])
+            z[k]=l+(u-l)*w
+            Dz[k,:]=(1-w)*dl
+            Dz[k,k]+=(u-l)*w*(1-w)
+        elseif isfinite(l)
+            z[k]=l+exp(a[k])
+            Dz[k,:]=dl;Dz[k,k]+=exp(a[k])
+        elseif isfinite(u)
+            z[k]=u-exp(a[k]);Dz[k,k]=-exp(a[k])
+        else
+            z[k]=a[k];Dz[k,k]=1.
+        end
+    end
+    b=zeros(length(pl.ids));J=zeros(length(b),d)
+    for k in eachindex(b)
+        id=pl.ids[k]
+        if id==0
+            b[k]=pl.fixed[k]
+        else
+            b[k]=z[id];J[k,:]=Dz[id,:]
+        end
+    end
+    for g in 1:2
+        B=pl.blocks[g]
+        for (r,m,idx) in ((B.Phi,B.q,2g-1),(B.Psi,pl.p,2g))
+            pl.cholmode[idx] || continue
+            A=reshape(copy(b[r]),m,m)
+            E=reshape(collect(r),m,m)
+            J0=copy(J[r,:])
+            U=Matrix{Float64}(I,m,m)
+            for j in 1:m,i in j+1:m
+                U[i,j]=A[i,j]
+            end
+            normu=sqrt.(vec(sum(abs2,U,dims=2)))
+            v=diag(A)
+            C=covariance_chart(A)
+            for j in 1:m,i in j+1:m
+                val=C[i,j]
+                scale=sqrt(v[i])*sqrt(v[j])
+                rho=val/scale
+                der=val/2*(J0[i+(i-1)*m,:]/v[i]+J0[j+(j-1)*m,:]/v[j])
+                for k in 1:i-1
+                    w=scale*(U[j,k]/(normu[i]*normu[j])-rho*U[i,k]/normu[i]^2)
+                    der+=w*J0[i+(k-1)*m,:]
+                end
+                for k in 1:j-1
+                    w=scale*(U[i,k]/(normu[i]*normu[j])-rho*U[j,k]/normu[j]^2)
+                    der+=w*J0[j+(k-1)*m,:]
+                end
+                J[E[i,j],:]=der
+                J[E[j,i],:]=der
+            end
+            b[r]=vec(C)
+        end
+    end
+    # Match the value path used by all objective evaluations.
+    b=decode(a,pl)
+    b,J,nonsmooth
+end
+
 function natural_model(b,pl)
     p=pl.p
     models=map(pl.blocks) do B
@@ -330,11 +416,10 @@ end
 
 function evaluate(a,pl,D; T=nothing, gradient=false, individual=false,
                   fast=true,fast_gradient=true,fast_estep=true,posterior=false)
-    b=decode(a,pl)
+    b,J,nonsmooth=gradient ? decode_jacobian(a,pl) : (decode(a,pl),zeros(0,0),false)
     E=natural_eval(b,pl,D;T,gradient,individual,fast,fast_gradient,fast_estep,posterior)
-    J=gradient ? ForwardDiff.jacobian(x->decode(x,pl),a) : zeros(0,0)
     G=gradient ? transpose(J)*E.G : zeros(length(a),0)
-    (;ll=E.ll,G,post=E.post,lls=E.lls,b,J)
+    (;ll=E.ll,G,post=E.post,lls=E.lls,b,J,nonsmooth)
 end
 
 # Independent, differentiable quadrature reference for derivative regression tests.
@@ -383,15 +468,23 @@ end
 # support. Full column rank establishes regular local identification; a deficient
 # truncated check is inconclusive. This does not claim global identification.
 function identification(a,pl,D; maxrows=20000)
-    b=decode(a,pl)
+    b,J,_=decode_jacobian(a,pl)
     M,beta=natural_model(b,pl)
-    J=ForwardDiff.jacobian(x->decode(x,pl),a)
     d=length(a)
     d==0 && return (0,true,Float64[])
     profiles=unique(D.ics,dims=1)
+    totalcells=sum(pl.c[p.i]*pl.c[p.j] for p in D.pairs)
+    nprofiles=size(profiles,1)
+    keep=min(nprofiles,max(1,div(maxrows,totalcells)))
+    if keep<nprofiles
+        # Spread the evaluated profiles across the observed support.
+        ix=unique(round.(Int,range(1,nprofiles,length=keep)))
+        profiles=profiles[ix,:]
+    end
     π=logistic.(profiles*beta)
     rows=Vector{Vector{Float64}}()
-    complete=true
+    complete=keep==nprofiles
+    truncated=false
     for pair in D.pairs
         i,j=pair.i,pair.j
         for a1 in 1:pl.c[i], a2 in 1:pl.c[j]
@@ -414,14 +507,15 @@ function identification(a,pl,D; maxrows=20000)
                     π[r]*(1-π[r])*(P[1]-P[2])*transpose(Jbeta)*vec(profiles[r,:])
                 push!(rows,v)
                 if length(rows)>=maxrows
-                    complete=false
+                    truncated=true
                     break
                 end
             end
-            !complete && break
+            truncated && break
         end
-        !complete && break
+        truncated && break
     end
+    complete=complete && !truncated
     A=reduce(vcat,transpose.(rows))
     s=svdvals(A)
     tol=maximum(size(A))*eps(Float64)*max(1.,maximum(s))*100
@@ -454,10 +548,10 @@ function one_em(a0,pl,D;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=1e-6,
         end
         opt=try
             optimize(Optim.NLSolversBase.only_fg!(fg!),a,BFGS(),
-                Optim.Options(iterations=inner_maxit,g_tol=gtol,f_reltol=1e-10,
+                Optim.Options(iterations=inner_maxit,g_abstol=gtol,f_reltol=1e-10,
                     time_limit=Inf,show_trace=false))
         catch err
-            if err isa DomainError || err isa PosDefException || err isa AssertionError
+            if err isa DomainError || err isa PosDefException || err isa AssertionError || occursin("LineSearch",string(typeof(err)))
                 status=2
                 break
             end
@@ -528,10 +622,10 @@ function fit(pl,D,a0;tol=1e-6,maxit=1000,inner_maxit=1000,gtol=1e-6,
     d=length(a)
     gr=vec(sum(E.G,dims=2))
     rank,complete,sv=identification(a,pl,D;maxrows=max_id_rows)
-    H=inference && rank==d && best.status==0 ? sensitivity(a,pl,D;fast,fast_gradient,fast_estep) : fill(NaN,d,d)
+    H=inference && rank==d && best.status==0 && !E.nonsmooth ? sensitivity(a,pl,D;fast,fast_gradient,fast_estep) : fill(NaN,d,d)
     scores=inference ? Matrix(transpose(E.G)) : zeros(0,d)
     (;best,a,b=E.b,J=E.J,gradient=gr,post=E.post,H,scores,rank,complete,sv,
-       attempted,tfit,tinfer=time()-t1)
+       attempted,tfit,tinfer=time()-t1,nonsmooth=E.nonsmooth)
 end
 
 # Numeric transport keeps the compiled interface independent of R objects.
@@ -575,7 +669,7 @@ function run(v)
     B=F.best
     h=[20200.,B.status,B.ll,length(B.trace)-1,B.start,F.attempted,F.rank,
        F.complete,length(B.trace),length(B.inner),length(F.sv),size(F.scores,1),
-       size(F.post,2),F.tfit,F.tinfer]
+       size(F.post,2),F.tfit,F.tinfer,F.nonsmooth]
     vcat(h,F.a,F.b,F.gradient,vec(F.J),vec(F.H),vec(F.scores),vec(F.post),
         B.trace,B.inner,F.sv)
 end

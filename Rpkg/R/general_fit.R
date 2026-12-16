@@ -48,7 +48,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
     pos <<- pos+m
     raw[ix]
   }
-  header <- take(15L)
+  header <- take(16L)
   if (header[1]!=20200) stop("Incompatible compiled general result.")
   conv<-as.integer(header[2]);ll<-header[3]
   nit<-as.integer(header[4]);best_start<-as.integer(header[5]);attempted<-as.integer(header[6])
@@ -67,6 +67,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   natural<- .pml_decode_output(b,C,D)
   r<-which(C$tab$report);par<-b[r];Jr<-J[r,,drop=FALSE]
   info <- .pml_sandwich(H,S,conv,rank,d,inference)
+  if (inference && header[16]!=0) info$reason <- "Nondifferentiable active shared-threshold ordering at the estimate"
   V <- if(info$valid) Jr%*%info$vcov%*%t(Jr) else matrix(NA_real_,length(r),length(r))
   dimnames(V)<-list(names(par),names(par))
   fixed<-C$tab$fixed[r]
@@ -95,6 +96,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
       interpretation=if(rank==d) "Full rank at fitted parameters" else
         if(id_complete) "Rank deficient at fitted parameters" else "Rank not established (truncated check)"),
     hessian_condition=info$condition,covariance_eigenvalues=eig,
+    nonsmooth_threshold_chart=as.logical(header[16]),
     inference_valid=info$valid,inference_reason=info$reason,
     covariance_charts=setNames(ifelse(C$cholmode,"Cholesky","natural entries / PD check"),
       c("CFA.Phi","CFA.Psi","EFA.Phi","EFA.Psi")),

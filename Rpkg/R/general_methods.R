@@ -132,9 +132,8 @@ anova.pml_general_fit <- function(object,...,method=c("mean","moment")) {
   if(lr< -1e-6)stop("The full model has lower composite log-likelihood; check optimization.")
   lr<-max(0,lr)
   # Under H0 the ordinary composite LR is a weighted chi-square.
-  # Evaluate both covariance factors at the embedded restricted estimate.
-  # The full-model Hessian/score at the unrestricted estimator is asymptotically
-  # equivalent under a regular null; explicitly report this plug-in choice.
+  # Full-model Hessian and score evaluated at the unrestricted estimate:
+  # a consistent plug-in under a regular null.
   V<-A%*%full$vcov_opt%*%t(A)
   Hinv<-A%*%full$sandwich$bread%*%t(A)
   U<-chol(Hinv)
@@ -166,6 +165,7 @@ rotate <- function(fit,method=c("varimax","oblimin","promax"),rotation=NULL,tole
       rotation<-solve(t(R$Th))
     }
   }
+  if (length(method)>1L) method<-"custom"
   A<-as.matrix(rotation)
   if(!identical(dim(A),c(ncol(L),ncol(L)))||any(!is.finite(A))||qr(A)$rank<ncol(L))
     stop("rotation must be a finite nonsingular factor transformation.")

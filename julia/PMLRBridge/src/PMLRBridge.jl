@@ -5,6 +5,7 @@ using Random, LinearAlgebra, Combinatorics
 include("model/MixCFAEFA.jl")
 include("model/Sgr.jl")
 include("model/PMLCFAEFA.jl")
+include("GeneralPML.jl")
 
 const LAST_RESULT = Ref(Float64[])
 const LAST_ERROR = Ref("")
@@ -87,6 +88,21 @@ Base.@ccallable function pmlr_fit(
     return pmlr_fit_controlled(xp, covp, n, p, q, K, c, ncov, tol,
         maxit, maxrest, replix, fixthresholds, latentmeans, lp,
         has_l, verbose, Cint(fast != 0), Cint(-1), Ptr{Cdouble}(C_NULL), Cint(0))
+end
+
+Base.@ccallable function pmlr_general_fit(request::Ptr{Cdouble}, n::Cint)::Cint
+    try
+        LAST_RESULT[] = Float64[]
+        LAST_ERROR[] = ""
+        n>0 && request!=C_NULL || throw(ArgumentError("Empty general model request"))
+        values=copy(unsafe_wrap(Array,request,(Int(n),);own=false))
+        LAST_RESULT[]=GeneralPML.run(values)
+        return Cint(0)
+    catch err
+        LAST_ERROR[]=sprint(showerror,err,catch_backtrace())
+        LAST_RESULT[]=Float64[]
+        return Cint(1)
+    end
 end
 
 Base.@ccallable function pmlr_result_length()::Cint

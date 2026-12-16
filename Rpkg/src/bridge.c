@@ -32,11 +32,13 @@ typedef int32_t (*fit_fn)(const int64_t *, const double *,
                          double, int32_t, int32_t, int32_t, double, double,
                          const double *, int32_t, int32_t, int32_t,
                          int32_t, const double *, int32_t);
+typedef int32_t (*general_fit_fn)(const double *, int32_t);
 typedef int32_t (*length_fn)(void);
 typedef int32_t (*copy_fn)(double *, int32_t);
 typedef int32_t (*error_fn)(unsigned char *, int32_t);
 
 static fit_fn call_fit = NULL;
+static general_fit_fn call_general = NULL;
 static length_fn result_length = NULL;
 static copy_fn copy_result = NULL;
 static error_fn last_error = NULL;
@@ -94,10 +96,11 @@ SEXP C_pmlr_init(SEXP rootS) {
 
     init_julia_ptr = (init_julia_fn)lookup_symbol("init_julia");
     call_fit = (fit_fn)lookup_symbol("pmlr_fit_controlled");
+    call_general = (general_fit_fn)lookup_symbol("pmlr_general_fit");
     result_length = (length_fn)lookup_symbol("pmlr_result_length");
     copy_result = (copy_fn)lookup_symbol("pmlr_copy_result");
     last_error = (error_fn)lookup_symbol("pmlr_last_error");
-    if (!init_julia_ptr || !call_fit || !result_length || !copy_result || !last_error)
+    if (!init_julia_ptr || !call_fit || !call_general || !result_length || !copy_result || !last_error)
         Rf_error("The compiled library is missing one or more required exported symbols");
 
     char arg0[] = "R";
@@ -220,7 +223,31 @@ SEXP C_pmlr_fit(SEXP xS, SEXP covS, SEXP qS, SEXP kS, SEXP cS,
     return result;
 }
 
+SEXP C_pmlr_general(SEXP request) {
+    if (!initialized || !call_general)
+        Rf_error("Initialize the compiled Julia engine first");
+    if (TYPEOF(request) != REALSXP || XLENGTH(request) < 1 ||
+        XLENGTH(request) > INT32_MAX)
+        Rf_error("Invalid general model request");
+    int32_t status = call_general(REAL(request), (int32_t)XLENGTH(request));
+    if (status != 0) {
+        unsigned char message[8192] = {0};
+        last_error(message, (int32_t)sizeof(message));
+        Rf_error("Julia general model error: %s", (char *)message);
+    }
+    int32_t nout = result_length();
+    if (nout <= 0) Rf_error("Empty general model result");
+    SEXP result = PROTECT(Rf_allocVector(REALSXP, nout));
+    if (copy_result(REAL(result), nout) != 0) {
+        UNPROTECT(1);
+        Rf_error("Could not copy the general result");
+    }
+    UNPROTECT(1);
+    return result;
+}
+
 static const R_CallMethodDef CallEntries[] = {
+    {"C_pmlr_general", (DL_FUNC)&C_pmlr_general, 1},
     {"C_pmlr_init", (DL_FUNC)&C_pmlr_init, 1},
     {"C_pmlr_fit", (DL_FUNC)&C_pmlr_fit, 16},
     {NULL, NULL, 0}
