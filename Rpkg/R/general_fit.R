@@ -1,0 +1,212 @@
+# General estimator and the structured R result.
+pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
+                    categories=NULL, missing=c("pairwise","listwise"),
+                    tol=1e-6,maxit=1000L,inner_maxit=1000L,gtol=1e-6,
+                    nstarts=1L,start=NULL,seed=NULL,verbose=FALSE,
+                    fast=TRUE,fast_gradient=TRUE,fast_estep=TRUE,
+                    inference=TRUE,level=.95,max_id_rows=50000L) {
+  call <- match.call()
+  missing <- match.arg(missing)
+  scalar_num <- function(x) is.numeric(x)&&length(x)==1L&&is.finite(x)&&x>0
+  scalar_int <- function(x) scalar_num(x)&&x==floor(x)&&x<=.Machine$integer.max
+  scalar_flag <- function(x) is.logical(x)&&length(x)==1L&&!is.na(x)
+  if (!all(vapply(list(tol,gtol),scalar_num,logical(1))) ||
+      !all(vapply(list(maxit,inner_maxit,nstarts,max_id_rows),scalar_int,logical(1))) ||
+      !all(vapply(list(verbose,fast,fast_gradient,fast_estep,inference),scalar_flag,logical(1))) ||
+      !scalar_num(level)||level>=1)
+    stop("Invalid numerical or logical control arguments.")
+  if (!is.null(seed) && (!is.numeric(seed)||length(seed)!=1L||
+      !is.finite(seed)||seed<0||seed!=floor(seed)||seed>.Machine$integer.max))
+    stop("seed must be NULL or a nonnegative integer.")
+  tm <- proc.time()[["elapsed"]]
+  D <- .pml_prepare_data(X,ics,categories,missing)
+  C <- .pml_compile(model,D)
+  if (!is.null(start)) {
+    if (!is.numeric(start)||length(start)!=length(C$a)||any(!is.finite(start)))
+      stop("start must be a finite vector on the optimization scale.")
+    if (!is.null(names(start))) {
+      if (!setequal(names(start),names(C$a))||anyDuplicated(names(start)))
+        stop("start names must match the optimization parameters.")
+      start <- start[names(C$a)]
+    }
+    C$a[] <- start
+  }
+  n <- nrow(D$X);p <- ncol(D$X);d <- length(C$a);ns <- nrow(C$tab)
+  X0 <- D$X;X0[is.na(X0)]<-0
+  pred <- unlist(lapply(C$pred,function(x)c(length(x),x)),use.names=FALSE)
+  request <- as.double(c(20200,n,p,C$q,C$K,ncol(D$ics),d,ns,
+    maxit,inner_maxit,nstarts,if(is.null(seed)) -1 else seed,
+    tol,gtol,fast,fast_gradient,fast_estep,verbose,inference,max_id_rows,
+    D$c,as.vector(X0),as.vector(D$ics),C$ids,C$fixed,C$kinds,C$lo,C$hi,
+    length(C$order),C$order,pred,C$cholmode,C$a))
+  .pmlr_initialize()
+  raw <- .Call(C_pmlr_general,request)
+  pos <- 1L
+  take <- function(m) {
+    if (m<0||pos+m-1>length(raw)) stop("Invalid compiled general result.")
+    ix <- if(m) seq.int(pos,length.out=m) else integer()
+    pos <<- pos+m
+    raw[ix]
+  }
+  header <- take(15L)
+  if (header[1]!=20200) stop("Incompatible compiled general result.")
+  conv<-as.integer(header[2]);ll<-header[3]
+  nit<-as.integer(header[4]);best_start<-as.integer(header[5]);attempted<-as.integer(header[6])
+  rank<-as.integer(header[7]);id_complete<-as.logical(header[8])
+  nt<-as.integer(header[9]);ni<-as.integer(header[10]);nsv<-as.integer(header[11])
+  nr<-as.integer(header[12]);np<-as.integer(header[13])
+  a<-setNames(take(d),C$names_opt)
+  b<-setNames(take(ns),C$tab$name)
+  grad<-setNames(take(d),C$names_opt)
+  J<-matrix(take(ns*d),ns,d,dimnames=list(C$tab$name,C$names_opt))
+  H<-matrix(take(d*d),d,d,dimnames=list(C$names_opt,C$names_opt))
+  S<-matrix(take(nr*d),nr,d,dimnames=list(NULL,C$names_opt))
+  post<-matrix(take(n*np),n,np)
+  trace<-take(nt);inner<-as.logical(take(ni));sv<-take(nsv)
+  if(pos!=length(raw)+1L||np!=ncol(D$pairs)) stop("Compiled result dimensions disagree.")
+  natural<- .pml_decode_output(b,C,D)
+  r<-which(C$tab$report);par<-b[r];Jr<-J[r,,drop=FALSE]
+  info <- .pml_sandwich(H,S,conv,rank,d,inference)
+  V <- if(info$valid) Jr%*%info$vcov%*%t(Jr) else matrix(NA_real_,length(r),length(r))
+  dimnames(V)<-list(names(par),names(par))
+  fixed<-C$tab$fixed[r]
+  se<-sqrt(pmax(0,diag(V)));se[fixed]<-0
+  if (any(fixed)) { V[fixed,]<-0;V[,fixed]<-0 }
+  wald<- .pml_wald_table(par,se,C$tab[r,],level,info$valid)
+  corout<- .pml_correlation_output(natural,C,b,J,info,level)
+  std<- .pml_standardize(natural)
+  colnames(post)<-apply(D$pairs,2,function(z)paste(colnames(D$X)[z],collapse=":"))
+  rownames(post)<-rownames(D$X)
+  post[!is.finite(post)]<-NA_real_
+  prior<-plogis(drop(D$ics%*%natural$beta))
+  meanpost<-rowMeans(post,na.rm=TRUE)
+  ppost<-cbind(CFA=meanpost,EFA=1-meanpost)
+  messages<-c("EM and BFGS converged","Maximum EM iterations reached",
+              "BFGS or feasibility failure","Observed composite likelihood decreased",
+              "EM tolerance reached but inner BFGS did not converge")
+  message<-if(conv%in%0:4) messages[conv+1L] else "Unknown convergence code"
+  eig <- lapply(natural[c("CFA","EFA")],function(M) list(
+      Phi=eigen(M$Phi,symmetric=TRUE,only.values=TRUE)$values,
+      Psi=eigen(M$Psi,symmetric=TRUE,only.values=TRUE)$values,
+      Sigma=eigen(M$Sigma,symmetric=TRUE,only.values=TRUE)$values))
+  diagnostics<-list(converged=conv==0L,inner_convergence=inner,
+    final_gradient_norm=max(abs(grad)),identification=list(rank=rank,
+      nfree=d,full_rank=rank==d,complete=id_complete,singular_values=sv,
+      interpretation=if(rank==d) "Full rank at fitted parameters" else
+        if(id_complete) "Rank deficient at fitted parameters" else "Rank not established (truncated check)"),
+    hessian_condition=info$condition,covariance_eigenvalues=eig,
+    inference_valid=info$valid,inference_reason=info$reason,
+    covariance_charts=setNames(ifelse(C$cholmode,"Cholesky","natural entries / PD check"),
+      c("CFA.Phi","CFA.Psi","EFA.Phi","EFA.Psi")),
+    warnings=c(if(rank<d) "Local identification was not established",
+      if(missing=="pairwise"&&anyNA(D$X)) "Available pairs are used; consistency under MAR is not guaranteed.",
+      if(conv!=0L) message,if(inference&&!info$valid)info$reason))
+  fit<-structure(list(call=call,conv=conv,message=message,loglik=ll,negloglik=-ll,
+    CLAIC=if(info$valid)-2*ll+2*info$effective_df else NA_real_,
+    CLBIC=if(info$valid)-2*ll+log(n)*info$effective_df else NA_real_,
+    par_opt=a,par=par,par_natural=par,gradient=grad,hessian=H,score_ind=S,
+    vcov_opt=info$vcov,se_opt=sqrt(pmax(0,diag(info$vcov))),vcov=V,se=se,
+    sandwich=list(bread=info$bread,meat=info$meat,vcov=info$vcov,
+                  se=sqrt(pmax(0,diag(info$vcov))),effective_df=info$effective_df,
+                  sensitivity=H,valid=info$valid,reason=info$reason),
+    godambe=info$godambe,wald_nat=wald[!fixed,,drop=FALSE],wald_all=wald,
+    correlations=corout,decode=natural,standardized=std,
+    posterior=list(prior=cbind(CFA=prior,EFA=1-prior),
+      pairwise_CFA=post,mean_pairwise=ppost,
+      method="Mean of pair-specific posterior responsibilities; not the joint-response posterior"),
+    dims=list(n=n,p=p,q=C$q,K=C$K,categories=D$c,ncov=ncol(D$ics),
+              npar=d,npairs=np,n_original=D$n0),
+    structure=list(model=model,parameter_table=C$tab,missing=missing,
+      used_rows=D$keep,pairs=D$pairs,optimizer="BFGS",
+      fast=fast,fast_gradient=fast_gradient,fast_estep=fast_estep),
+    timing=list(fit=header[14],inference=header[15],total=proc.time()[["elapsed"]]-tm),
+    profile=list(loglik=trace,iterations=nit,best_start=best_start,
+                 attempted_starts=attempted,inner_convergence=inner),
+    diagnostics=diagnostics,
+    .internal=list(compiler=C,data=D,natural=b,jacobian=J,level=level)),
+    class="pml_general_fit")
+  if (verbose && length(diagnostics$warnings)) warning(paste(diagnostics$warnings,collapse="; "),call.=FALSE)
+  fit
+}
+
+.pml_sandwich <- function(H,S,conv,rank,d,inference) {
+  V<-matrix(NA_real_,d,d,dimnames=dimnames(H))
+  out<-list(valid=FALSE,reason="Inference not requested",vcov=V,bread=V,
+            meat=V,godambe=V,effective_df=NA_real_,condition=NA_real_)
+  if(!inference)return(out)
+  if(conv!=0L){out$reason<-"Estimator did not converge";return(out)}
+  if(rank<d){out$reason<-"Local identification not established";return(out)}
+  if(any(!is.finite(H))||any(!is.finite(S))||nrow(S)<2L){
+    out$reason<-"Nonfinite sensitivity or scores";return(out)
+  }
+  H<-(H+t(H))/2
+  ev<-eigen(H,symmetric=TRUE,only.values=TRUE)$values
+  out$condition<-if(min(ev)>0)max(ev)/min(ev) else Inf
+  if(min(ev)<=max(abs(ev))*sqrt(.Machine$double.eps)){
+    out$reason<-"Observed sensitivity is not sufficiently positive definite";return(out)
+  }
+  A<-chol2inv(chol(H));dimnames(A)<-dimnames(H)
+  B<-crossprod(S)
+  V<-A%*%B%*%A;V<-(V+t(V))/2
+  if(any(!is.finite(V))||any(diag(V)<0)){
+    out$reason<-"Invalid sandwich covariance";return(out)
+  }
+  G<-tryCatch(chol2inv(chol(V)),error=function(e)matrix(NA_real_,d,d))
+  out<-list(valid=TRUE,reason="Regular local inference",vcov=V,bread=A,
+    meat=B,godambe=G,effective_df=sum(diag(A%*%B)),condition=out$condition)
+  out
+}
+
+.pml_wald_table <- function(par,se,tab,level,valid) {
+  zcrit<-qnorm((1+level)/2)
+  ok<-valid&!tab$fixed&tab$kind!=1L&is.finite(se)&se>0
+  z<-rep(NA_real_,length(par));z[ok]<-par[ok]/se[ok]
+  pval<-2*pnorm(-abs(z))
+  lo<-par-zcrit*se;hi<-par+zcrit*se
+  variance<-tab$kind==1L&!tab$fixed&is.finite(se)&par>0
+  lo[variance]<-exp(log(par[variance])-zcrit*se[variance]/par[variance])
+  hi[variance]<-exp(log(par[variance])+zcrit*se[variance]/par[variance])
+  data.frame(name=names(par),est=unname(par),se=unname(se),z=z,p=pval,
+    ci_low=unname(lo),ci_high=unname(hi),fixed=tab$fixed,
+    label=tab$label,parameter_type=c("direct","variance","threshold")[tab$kind+1L],
+    wald_zero_ok=ok,stringsAsFactors=FALSE,row.names=NULL)
+}
+
+.pml_correlation_output <- function(M,C,b,J,info,level) {
+  rows<-list(); jac<-list();values<-numeric()
+  for (h in seq_along(C$covariance)) {
+    ix<-C$covariance[[h]]$idx; m<-nrow(ix)
+    if(m<2L)next
+    for(j in seq_len(m-1L))for(i in (j+1L):m){
+      k<-ix[i,j];u<-ix[i,i];v<-ix[j,j]
+      rho<-b[k]/sqrt(b[u]*b[v])
+      deriv<-J[k,]/sqrt(b[u]*b[v])-rho/2*(J[u,]/b[u]+J[v,]/b[v])
+      nm<-sub("^phi","cor_phi",sub("^psi","cor_psi",C$tab$name[k]))
+      rows[[length(rows)+1L]]<-nm
+      values<-c(values,rho)
+      jac[[length(jac)+1L]]<-deriv
+    }
+  }
+  if(!length(rows))return(list(table=data.frame(),vcov=matrix(numeric(),0,0)))
+  nm<-unlist(rows,use.names=FALSE);A<-do.call(rbind,jac);rownames(A)<-nm
+  V<-if(info$valid)A%*%info$vcov%*%t(A) else matrix(NA_real_,length(nm),length(nm))
+  dimnames(V)<-list(nm,nm);se<-sqrt(pmax(0,diag(V)))
+  fixed<-rowSums(abs(A))==0
+  se[fixed]<-0;V[fixed,]<-0;V[,fixed]<-0
+  z<-ifelse(info$valid&!fixed&is.finite(se)&se>0,values/se,NA_real_)
+  crit<-qnorm((1+level)/2)
+  low<-tanh(atanh(values)-crit*se/(1-values^2))
+  high<-tanh(atanh(values)+crit*se/(1-values^2))
+  list(table=data.frame(name=nm,est=values,se=se,z=z,p=2*pnorm(-abs(z)),
+       ci_low=low,ci_high=high,fixed=fixed,row.names=NULL),vcov=V)
+}
+
+.pml_standardize <- function(M) {
+  lapply(M[c("CFA","EFA")],function(B) {
+    sy<-sqrt(diag(B$Sigma));sf<-sqrt(diag(B$Phi))
+    list(Lambda=sweep(sweep(B$Lambda,1,sy,"/"),2,sf,"*"),
+         Phi=cov2cor(B$Phi),Psi=B$Psi/outer(sy,sy),
+         kappa=B$kappa/sf,nu=B$nu/sy,
+         Tau=Map(function(t,s)t/s,B$Tau,sy),Sigma=cov2cor(B$Sigma))
+  })
+}
