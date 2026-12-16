@@ -1,0 +1,68 @@
+name: Monte Carlo 0.2.0 (one then 100)
+on:
+  push:
+    branches: ['validation/mc100']
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+      - name: Install tested 0.2.0 candidate
+        run: |
+          curl -fL --retry 3 'https://github.com/niccolocao/PMLCFAEFA/releases/download/v0.2.0-rc-49681997372/PMLCFAEFA_0.2.0.tar.gz' -o /tmp/PMLCFAEFA_0.2.0.tar.gz
+          R CMD INSTALL /tmp/PMLCFAEFA_0.2.0.tar.gz
+      - name: Fit first replication
+        run: PML_B=1 PML_FIRST=1 PML_N=500 Rscript scripts/mc100.R
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mc-pilot
+          path: simulation_general_results.csv
+  replications:
+    needs: pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [1,11,21,31,41,51,61,71,81,91]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+      - name: Install tested 0.2.0 candidate
+        run: |
+          curl -fL --retry 3 'https://github.com/niccolocao/PMLCFAEFA/releases/download/v0.2.0-rc-49681997372/PMLCFAEFA_0.2.0.tar.gz' -o /tmp/PMLCFAEFA_0.2.0.tar.gz
+          R CMD INSTALL /tmp/PMLCFAEFA_0.2.0.tar.gz
+      - name: Fit ten replications
+        env:
+          PML_FIRST: ${{ matrix.first }}
+          PML_B: 10
+          PML_N: 500
+        run: Rscript scripts/mc100.R
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mc-shard-${{ matrix.first }}
+          path: simulation_general_results.csv
+  summary:
+    needs: replications
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mc-shard-*
+          path: mc
+      - name: Summarize all 100 replications
+        run: Rscript scripts/mc100_summary.R mc/*/simulation_general_results.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mc100-summary
+          path: mc100_*.csv
