@@ -149,6 +149,10 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   }
   A<-chol2inv(chol(H));dimnames(A)<-dimnames(H)
   B<-crossprod(S)
+  out$bread<-A;out$meat<-B
+  if(qr(B)$rank<d||inherits(try(chol(B),silent=TRUE),"try-error")){
+    out$reason<-"Individual score variability is rank deficient";return(out)
+  }
   V<-A%*%B%*%A;V<-(V+t(V))/2
   if(any(!is.finite(V))||any(diag(V)<0)){
     out$reason<-"Invalid sandwich covariance";return(out)

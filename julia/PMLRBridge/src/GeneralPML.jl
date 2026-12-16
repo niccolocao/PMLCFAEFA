@@ -478,7 +478,7 @@ function identification(a,pl,D; maxrows=20000)
     keep=min(nprofiles,max(1,div(maxrows,totalcells)))
     if keep<nprofiles
         # Spread the evaluated profiles across the observed support.
-        ix=unique(round.(Int,range(1,nprofiles,length=keep)))
+        ix=keep==1 ? [1] : unique(round.(Int,range(1,nprofiles,length=keep)))
         profiles=profiles[ix,:]
     end
     π=logistic.(profiles*beta)

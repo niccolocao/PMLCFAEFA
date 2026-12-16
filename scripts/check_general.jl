@@ -1,0 +1,142 @@
+using PMLRBridge, LinearAlgebra, Random, ForwardDiff, Distributions, Combinatorics
+const G=PMLRBridge.GeneralPML
+const OLD=PMLRBridge.PMLCFAEFA
+BLAS.set_num_threads(1)
+
+# Reference model with the exact natural parameter ordering of 0.1.8.
+n,p,q,K,c=16,6,2,1,4
+Random.seed!(413)
+X=rand(1:c,n,p)
+ics=hcat(ones(n),randn(n))
+ncov=size(ics,2)
+theta=vcat(fill(-1.3,p),fill(0.,p),fill(1.3,p),fill(.7,p),.25,
+           fill(1.5,p),[.2,-.3,.4,-.2,.3,-.4],ones(p),.2,log(3.),.4)
+Lstr=kron(Matrix{Float64}(I,q,q),ones(div(p,q),1))
+pairs=mapreduce(permutedims,hcat,collect(combinations(1:p,2))')
+indices=collect(1:p)
+blocks,beta,ns=G.layouts(p,q,K,p*(c-1),ncov)
+function legacy_natural(t)
+    taus=reshape(t[1:3p],p,3)
+    L1=t[3p+1:4p].*Lstr
+    P1=[one(eltype(t)) t[4p+1];t[4p+1] one(eltype(t))]
+    L2=reshape(t[5p+2:6p+1],p,1)
+    tau2=hcat(taus[:,1:2],t[4p+2:5p+1])
+    vcat(vec(L1),vec(P1),vec(Matrix{eltype(t)}(I,p,p)),vec(transpose(taus)),
+         zeros(eltype(t),q),zeros(eltype(t),p),
+         vec(L2),ones(eltype(t),1),vec(diagm(t[6p+2:7p+1])),
+         vec(transpose(tau2)),t[7p+2:7p+2],zeros(eltype(t),p),t[end-ncov+1:end])
+end
+b=legacy_natural(theta)
+ids=zeros(Int,ns);ids[beta]=1:ncov
+pl=G.Plan(p,fill(c,p),q,K,ncov,ids,b,zeros(Int,ncov),Int[],
+          fill(-Inf,ncov),fill(Inf,ncov),[Int[] for _ in 1:ncov],falses(4))
+D=G.Data(X,ics,fill(c,p))
+a=theta[end-ncov+1:end]
+ref=OLD.E_stepMixlm(theta,q,K,p,n,c,X,ics,ncov,pairs,Lstr,indices,false)
+ev=G.evaluate(a,pl,D;posterior=true)
+@assert isapprox(ref,ev.ll;rtol=0,atol=1e-8) (ref,ev.ll)
+P=OLD.E_stepMixlm(theta,q,K,p,n,c,X,ics,ncov,pairs,Lstr,indices,true)
+post=P./sum(P,dims=2)
+@assert isapprox(post[:,1,:],ev.post;rtol=0,atol=1e-12)
+# Check measurement Q at identical parameters and responsibilities.
+T=post[:,1,:]
+oldgrad=zeros(length(theta)-ncov)
+oldQ=OLD.fglm!(0.,oldgrad,theta[1:end-ncov],X,post,p,q,K,c,n,pairs,Lstr,indices,nothing)
+Q=G.natural_eval(b,pl,D;T,gradient=true,fast=false,fast_gradient=false)
+eta=ics*a
+mix=sum(T.*G.logpi.(eta)+(1 .-T).*G.logpi.(-eta))
+@assert isapprox(-oldQ,Q.ll-mix;rtol=0,atol=1e-8)
+legacygrad=transpose(ForwardDiff.jacobian(legacy_natural,theta))*vec(Q.G)
+println("0.1.8 objective reproduced; max measurement gradient difference = ",
+    maximum(abs.(oldgrad+legacygrad[1:end-ncov])))
+# The old and new optimizers and scale coordinates differ; a separate independent
+# derivative check below, rather than bitwise agreement with old BFGS paths,
+# determines correctness of the general analytic gradient.
+
+# General free parameters: a Cholesky factor covariance, correlated residual
+# covariance, shared ordered thresholds, free means, and mixing covariates.
+p=3;q=2;K=1;cvec=[3,4,2];ncov=2
+blocks,beta,ns=G.layouts(p,q,K,sum(cvec.-1),ncov)
+function fixture()
+    b=zeros(ns)
+    B1,B2=blocks
+    b[B1.L]=vec([.7 0.;.6 0.;0. .5])
+    b[B1.Phi]=vec([1. .2;.2 1.])
+    b[B1.Psi]=vec([.8 .12 0.;.12 .9 0.;0. 0. 1.])
+    b[B1.tau]=[-.8,.7,-1.,0.,1.,.1]
+    b[B1.kappa]=[0.,0.]
+    b[B2.L]=[.25,-.35,.45]
+    b[B2.Phi]=[1.]
+    b[B2.Psi]=vec([1. 0. 0.;0. .8 0.;0. 0. 1.])
+    b[B2.tau]=[-.8,.9,-1.,.1,1.3,.1]
+    b[B2.kappa]=[.3]
+    b[beta]=[.4,-.3]
+    ids=zeros(Int,ns);kinds=Int[];a=Float64[]
+    function free(ix,kind,val)
+        push!(kinds,kind);push!(a,val)
+        ids[ix].=length(a)
+        length(a)
+    end
+    free([B1.L[1]],0,.7)
+    free([B1.Phi[2],B1.Phi[3]],0,.2/sqrt(1-.2^2))
+    free([B1.Psi[1]],1,log(.8))
+    free([B1.Psi[2],B1.Psi[4]],0,.12)
+    l=free([B1.tau[1],B2.tau[1]],2,-.8)
+    u=free([B1.tau[2]],2,log(1.5))
+    v=free([B2.tau[2]],2,log(1.7))
+    free([B2.kappa[1]],0,.3)
+    free([beta[1]],0,.4)
+    free([beta[2]],0,-.3)
+    d=length(a)
+    pred=[Int[] for _ in 1:d];pred[u]=[l];pred[v]=[l]
+    plan=G.Plan(p,cvec,q,K,ncov,ids,b,kinds,[l,u,v],fill(-Inf,d),fill(Inf,d),
+                pred,Bool[true,false,false,false])
+    plan,a
+end
+pl,a=fixture()
+X=[1 1 1;2 3 2;3 4 2;1 2 1;2 2 1;3 1 0;0 4 2;2 3 1]
+ics=hcat(ones(size(X,1)),[-1.,-.7,-.3,0.,.2,.5,.9,1.2])
+D=G.Data(X,ics,cvec)
+b,J,nsmooth=G.decode_jacobian(a,pl)
+@assert !nsmooth
+@assert isapprox(J,ForwardDiff.jacobian(x->G.decode(x,pl),a);rtol=1e-10,atol=1e-11)
+function ad_ll(a,pl,D)
+    b=G.decode(a,pl)
+    models=map(pl.blocks) do B
+        L=reshape(b[B.L],pl.p,B.q)
+        Phi=reshape(b[B.Phi],B.q,B.q)
+        Psi=reshape(b[B.Psi],pl.p,pl.p)
+        (mu=b[B.nu]+L*b[B.kappa],Sigma=L*Phi*transpose(L)+Psi,tau=b[B.tau])
+    end
+    pi=G.logistic.(D.ics*b[pl.beta])
+    ll=zero(eltype(a))
+    for pair in D.pairs
+        i,j=pair.i,pair.j
+        for r in pair.rows
+            x,y=D.X[r,i],D.X[r,j]
+            prob=map(models) do M
+                si=sqrt(M.Sigma[i,i]);sj=sqrt(M.Sigma[j,j])
+                l=x==1 ? -Inf : (M.tau[pl.offsets[i]+x-1]-M.mu[i])/si
+                u=x==pl.c[i] ? Inf : (M.tau[pl.offsets[i]+x]-M.mu[i])/si
+                m=y==1 ? -Inf : (M.tau[pl.offsets[j]+y-1]-M.mu[j])/sj
+                v=y==pl.c[j] ? Inf : (M.tau[pl.offsets[j]+y]-M.mu[j])/sj
+                G.ad_rectangle(l,u,m,v,M.Sigma[i,j]/(si*sj))
+            end
+            ll+=log(pi[r]*prob[1]+(1-pi[r])*prob[2])
+        end
+    end
+    ll
+end
+E=G.evaluate(a,pl,D;gradient=true,individual=true,posterior=true,
+             fast=false,fast_gradient=false,fast_estep=false)
+ad=ForwardDiff.gradient(x->ad_ll(x,pl,D),a)
+@assert isapprox(vec(sum(E.G,dims=2)),ad;rtol=2e-6,atol=2e-6)
+@assert isapprox(E.ll,ad_ll(a,pl,D);rtol=0,atol=2e-6)
+for f in (false,true),g in (false,true),e in (false,true)
+    F=G.evaluate(a,pl,D;gradient=true,individual=true,posterior=true,fast=f,fast_gradient=g,fast_estep=e)
+    @assert isequal(E.ll,F.ll) && isequal(E.G,F.G) && isequal(E.post,F.post)
+    Q0=G.evaluate(a,pl,D;T=E.post,gradient=true,fast=false,fast_gradient=false)
+    Q=G.evaluate(a,pl,D;T=E.post,gradient=true,fast=f,fast_gradient=g)
+    @assert isequal(Q0.ll,Q.ll) && isequal(Q0.G,Q.G)
+end
+println("General analytic gradient, transformation Jacobian, variable categories, missing pairs, and cache tests passed.")

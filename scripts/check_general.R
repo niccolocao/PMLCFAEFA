@@ -1,0 +1,70 @@
+library(PMLCFAEFA)
+stopifnot(packageVersion("PMLCFAEFA")=="0.2.0")
+set.seed(173)
+n<-240L
+p<-4L
+z<-cbind(1,rnorm(n))
+colnames(z)<-c("intercept","x")
+beta_true<-c(.3,-.45)
+g<-rbinom(n,1,plogis(drop(z%*%beta_true)))
+L1<-matrix(c(.9,.8,.7,.6),p,1)
+L2<-matrix(c(.3,-.4,.4,-.3),p,1)
+R1<-diag(p);R1[1,2]<-R1[2,1]<-.1
+R2<-diag(p)
+Tau<-list(c(-.8,.6),c(-1,0,1),c(-.2),c(-.7,.5))
+Y<-matrix(0,n,p)
+for(r in seq_len(n)){
+  M<-if(g[r])L1 else L2
+  R<-if(g[r])R1 else R2
+  u<-drop(t(chol(M%*%t(M)+R))%*%rnorm(p))
+  for(i in seq_len(p))Y[r,i]<-findInterval(u[i],Tau[[i]])+1L
+}
+colnames(Y)<-paste0("y",seq_len(p))
+Y[1,2]<-NA;Y[2,3]<-NA
+CFA<-pml_class(L1,matrix(1,1,1),R1,Tau)
+EFA<-pml_class(L2,matrix(1,1,1),R2,Tau)
+model<-pml_model(list(CFA=CFA,EFA=EFA))
+opts<-list(X=Y,model=model,ics=z,categories=c(3,4,2,3),seed=32L,
+           tol=1e-7,gtol=1e-6,maxit=500L,inner_maxit=100L)
+slow<-do.call(pml_fit,c(opts,list(fast=FALSE,fast_gradient=FALSE,fast_estep=FALSE)))
+fast<-do.call(pml_fit,c(opts,list(fast=TRUE,fast_gradient=TRUE,fast_estep=TRUE)))
+stopifnot(slow$conv==0L,fast$conv==0L,
+  identical(slow$par,fast$par),identical(slow$loglik,fast$loglik),
+  identical(slow$gradient,fast$gradient),identical(slow$score_ind,fast$score_ind),
+  identical(slow$posterior,fast$posterior),fast$diagnostics$inference_valid,
+  all(is.finite(fast$vcov_opt)),is.finite(CLAIC(fast)),is.finite(CLBIC(fast)))
+stopifnot(all(is.na(fast$wald_all$p[fast$wald_all$fixed])),
+          max(abs(colSums(fast$score_ind)-fast$gradient))<1e-8)
+L<-setNames(1,"beta[x]")
+W<-wald_test(fast,L=L)
+stopifnot(is.finite(W$p_value),W$df==1)
+# A nested model that fixes the mixing slope.
+restricted<-pml_model(list(CFA=CFA,EFA=EFA),beta=c(NA_real_,0))
+opts$model<-restricted
+res<-do.call(pml_fit,opts)
+stopifnot(res$conv==0L,res$diagnostics$inference_valid)
+test<-anova(res,fast,method="moment")
+stopifnot(is.finite(test$p_value),test$df>0)
+# Test exact equality labels and freely estimated residual covariance.
+Rfree<-R1;Rfree[1,2]<-Rfree[2,1]<-NA_real_
+Lfree<-L1;Lfree[1:2,1]<-NA_real_
+lab<-matrix(NA_character_,p,1);lab[1:2,1]<-"shared_loading"
+CFA2<-pml_class(Lfree,matrix(1,1,1),Rfree,Tau,labels=list(Lambda=lab))
+opts$model<-pml_model(list(CFA=CFA2,EFA=EFA))
+opts$maxit<-2L
+opts$inference<-FALSE
+f<-do.call(pml_fit,opts)
+stopifnot(f$decode$CFA$Lambda[1,1]==f$decode$CFA$Lambda[2,1],
+          f$decode$CFA$Psi[1,2]==f$decode$CFA$Psi[2,1],
+          min(eigen(f$decode$CFA$Psi,symmetric=TRUE,only.values=TRUE)$values)>0,
+          all(f$decode$CFA$Psi[upper.tri(Rfree)&!is.na(Rfree)]==Rfree[upper.tri(Rfree)&!is.na(Rfree)]))
+# Ordered thresholds, including shared labels across classes and fixed anchors.
+Ta1<-Tau;Ta2<-Tau
+Ta1[[1]][1]<-NA_real_;Ta2[[1]][1]<-NA_real_
+tl<-lapply(Tau,function(x)rep(NA_character_,length(x)));tl[[1]][1]<-"shared_tau"
+opts$model<-pml_model(list(CFA=pml_class(L1,matrix(1,1,1),R1,Ta1,labels=list(Tau=tl)),
+                           EFA=pml_class(L2,matrix(1,1,1),R2,Ta2,labels=list(Tau=tl))))
+f<-do.call(pml_fit,opts)
+stopifnot(f$decode$CFA$Tau[[1]][1]==f$decode$EFA$Tau[[1]][1],
+          all(diff(f$decode$CFA$Tau[[1]])>0))
+cat("General R interface, BFGS, fixed/equality constraints, residual covariance, sandwich, Wald, and nested comparisons passed.\n")

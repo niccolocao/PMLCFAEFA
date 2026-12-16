@@ -30,7 +30,7 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
       !identical(as.integer(lengths(x)),as.integer(c-1L)))
     stop(label,": one threshold vector of length categories[i]-1 per item.",call.=FALSE)
   if (character_mode) return(as.character(unlist(x,use.names=FALSE)))
-  if (!all(vapply(x,is.numeric,logical(1)))) stop(label," must be numeric.")
+  if (!all(vapply(x,function(v) is.numeric(v)||(is.logical(v)&&all(is.na(v))),logical(1)))) stop(label," must be numeric.")
   as.double(unlist(x,use.names=FALSE))
 }
 
@@ -77,6 +77,7 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
   covariance <- list()
   threshold_sequences <- list()
   add <- function(values,labels,defaults,starts,kind,names,key) {
+    if (!is.numeric(values)&&!(is.logical(values)&&all(is.na(values)))) stop(key,": expected numeric values or NA.")
     values <- as.double(values)
     m <- length(values)
     if (length(defaults)!=m || length(kind)!=m || length(names)!=m)
@@ -121,7 +122,7 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
     for (term in c("Phi","Psi")) {
       A <- C[[term]]
       m <- nrow(A)
-      if (!is.numeric(A) || !isTRUE(all.equal(A,t(A),check.attributes=FALSE,tolerance=0)))
+      if ((!is.numeric(A)&&!(is.logical(A)&&all(is.na(A)))) || !isTRUE(all.equal(A,t(A),check.attributes=FALSE,tolerance=0)))
         stop(g,".",term,": matrix must be symmetric, including its fixed/free pattern.")
       labs <- lab(term)
       if (is.null(labs)) labs <- matrix(NA_character_,m,m)
