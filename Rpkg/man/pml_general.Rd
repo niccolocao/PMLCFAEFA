@@ -5,7 +5,7 @@
 \title{General ordinal mixture CFA-EFA by pairwise maximum likelihood}
 \usage{
 pml_class(Lambda, Phi, Psi, Tau, kappa = NULL, nu = NULL,
-          labels = list(), start = list())
+          labels = list(), start = list(), B = NULL, positive = NULL)
 pml_model(classes, beta = NULL, beta_labels = NULL, beta_start = NULL)
 pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
         categories = NULL, missing = c("pairwise", "listwise"),
@@ -13,7 +13,7 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
         gtol = NULL, nstarts = 1L, start = NULL, seed = NULL,
         verbose = FALSE, fast = TRUE, fast_gradient = TRUE,
         fast_estep = TRUE, inference = TRUE, level = .95,
-        max_id_rows = 50000L)
+        max_id_rows = 50000L, factor_covariates = NULL)
 }
 \arguments{
 \item{Lambda}{Item by factor loading matrix. The CFA matrix has at most one nonzero or free loading per row.}
@@ -22,6 +22,9 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{Tau}{Threshold matrix for equally many categories or a list of item-specific threshold vectors.}
 \item{kappa}{Factor means; default zero.}
 \item{nu}{Item intercepts; default zero.}
+\item{B}{Factor by covariate regression matrix, with NA for free entries and finite values for fixed entries. NULL fixes all factor regressions to zero.}
+\item{positive}{Optional logical matrix matching Lambda. TRUE imposes a strictly positive loading using an exponential chart.}
+\item{factor_covariates}{Numeric design for the factor means, with one row per subject. Exclude the intercept and constant columns. Its columns match B. NULL specifies no factor regressions.}
 \item{labels}{Named list of matching character matrices or vectors. The same label imposes equality, also across classes.}
 \item{start}{For pml_class, a list of natural-scale starting matrices/vectors. For pml_fit, an optional numeric vector on the internal optimization scale.}
 \item{classes}{List of two pml_class objects named CFA and EFA.}
@@ -34,7 +37,7 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{categories}{Integer category count for each item; inferred from observed maxima if omitted.}
 \item{missing}{Available pairs or complete cases.}
 \item{tol}{Relative EM observed composite log-likelihood tolerance, defined as the absolute change divided by the maximum of one and the absolute previous value. The final M-step must also converge.}
-\item{maxit}{Maximum number of EM iterations.}
+\item{maxit}{Maximum number of EM iterations. Zero evaluates the supplied starting point, without estimation; require inference = FALSE and nstarts = 1.}
 \item{inner_maxit}{Maximum BFGS iterations per M-step.}
 \item{gtol}{Optional BFGS absolute gradient tolerance override; NULL uses the Optim default. All other BFGS tolerances use Optim defaults.}
 \item{nstarts}{Number of starting points.}
@@ -46,8 +49,21 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{max_id_rows}{Maximum rows in the local identification Jacobian.}
 }
 \details{
+Conditional factor means are kappa + B x and conditional response
+means are nu + Lambda (kappa + B x), with invariant conditional covariances.
+Use the same non-intercept covariates in ics and factor_covariates when applying
+the sufficient conditions for common predictors. The returned decode contains
+B, A = Lambda B, factor_mean and conditional_mu (one row per retained subject).
+The mu entry is the baseline response mean at x = 0. The optional numerical
+theorem diagnostics report structural restrictions, pair-specific rank
+conditions, row deletion and an incompatibility certificate for the EFA
+correlations. They do not establish open population support or prove global
+identification. Weak or failed sufficient-condition checks do not imply
+nonidentification. Probability/gradient cache keys include factor covariate
+profiles; unique continuous profiles are not cached.
+
 Finite matrix entries are fixed; NA entries are free. Positive variances and
-ordered thresholds use exponential charts. Fully free covariance correlations
+positive loadings and ordered thresholds use exponential charts. Fully free covariance correlations
 use a normalized Cholesky chart. Other covariance patterns are preserved
 exactly using natural covariance entries with positive-definiteness checks.
 The BFGS optimizer uses no box or time limits. Regular inference is unavailable

@@ -1,9 +1,9 @@
-name: Build and verify general PMLCFAEFA 0.2.0
+name: Build and verify general PMLCFAEFA 0.3.0
 
 on:
   workflow_dispatch:
   push:
-    branches: ['development/0.2.0']
+    branches: ['development/0.3.0']
 
 jobs:
   build-general:
@@ -29,25 +29,30 @@ jobs:
       - name: Build native Linux package
         run: bash scripts/build-linux.sh
       - name: Install compiled R package
-        run: R CMD INSTALL PMLCFAEFA_0.2.0.tar.gz
+        run: R CMD INSTALL PMLCFAEFA_0.3.0.tar.gz
       - name: Test model specification and robust inference in R
-        run: Rscript scripts/check_general.R
+        run: |
+          Rscript scripts/check_general.R
+          Rscript scripts/check_latent_covariates.R
       - name: Smoke-test Monte Carlo validation script
         run: PML_B=2 PML_N=120 Rscript scripts/simulation_general.R
+      - name: Smoke-test latent regression simulation
+        run: PML_B=1 PML_N=120 PML_MAXIT=2 PML_INFERENCE=FALSE PML_ORACLE_START=TRUE Rscript scripts/simulation_latent_covariates.R
       - name: Upload compiled archive and simulation smoke output
         uses: actions/upload-artifact@v4
         with:
-          name: PMLCFAEFA-0.2.0-development
+          name: PMLCFAEFA-0.3.0-development
           path: |
-            PMLCFAEFA_0.2.0.tar.gz
+            PMLCFAEFA_0.3.0.tar.gz
             simulation_general_results.csv
             simulation_general_summary.csv
+            latent_covariates_results.csv
       - name: Publish verified development prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="v0.2.0-rc-$GITHUB_RUN_ID"
-          gh release create "$tag" PMLCFAEFA_0.2.0.tar.gz \
-            --target "$GITHUB_SHA" --prerelease --title "PMLCFAEFA 0.2.0 development candidate" \
+          tag="v0.3.0-rc-$GITHUB_RUN_ID"
+          gh release create "$tag" PMLCFAEFA_0.3.0.tar.gz \
+            --target "$GITHUB_SHA" --prerelease --title "PMLCFAEFA 0.3.0 development candidate" \
             --notes "Automated numerical and R interface regression tests passed. Full Monte Carlo validation is still required; not a stable scientific release."

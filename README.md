@@ -1,4 +1,4 @@
-# PMLCFAEFA 0.2.0: general ordinal mixture CFA-EFA
+# PMLCFAEFA 0.3.0: ordinal mixture CFA-EFA with latent factor regressions
 
 **Development candidate.** The reference versions 0.1.8 and 0.1.9 are
 unchanged. The new general engine is not a replacement for reference
@@ -24,7 +24,7 @@ Julia 1.11.4:
 
 ~~~sh
 bash scripts/build-linux.sh
-R CMD INSTALL PMLCFAEFA_0.2.0.tar.gz
+R CMD INSTALL PMLCFAEFA_0.3.0.tar.gz
 ~~~
 
 ## Model specification
@@ -70,9 +70,73 @@ specification and data. For item-specific category counts, supply Tau as a
 list of p numeric vectors of lengths categories[i]-1. Include an intercept
 in ics if desired. Mixing remains logistic.
 
+## Covariates in both the mixture and latent factors
+
+Version 0.3.0 adds conditional latent factor regressions. The membership
+probability is logistic on `ics`. The two factor mean vectors are
+`kappa + B %*% x`, where `x` excludes an intercept. The conditional item
+mean is `nu + Lambda %*% (kappa + B %*% x)`; all thresholds and conditional
+covariances remain independent of x. The existing constant-mean models are
+unchanged when no factor design is provided.
+
+Supply the common factor design with `factor_covariates` in `pml_fit` and
+the factor-by-covariate matrices with `B` in `pml_class`. Free entries use NA;
+fixed entries use their natural values. Different coefficients are estimated
+in each class unless explicit equality labels (`labels=list(B=...)`) are
+supplied. NULL B fixes zero factor regressions. Natural-scale B starts can
+be provided through `start=list(B=...)`. For identification, the `positive`
+logical loading mask imposes strict positivity rather than post hoc sign changes.
+
+For the theorem-aligned CFA-EFA configuration use a zero baseline CFA factor
+mean, unit CFA factor variances and residual variances, zero item intercepts,
+orthogonal EFA factors with diagonal free residual variances, the first two
+thresholds shared across components, simple CFA structure with at least three
+indicators per factor, and triangular EFA anchors with positive diagonal.
+The population covariate support must contain an open set. The pairwise
+sufficient condition is checked separately for every item pair:
+a mixing slope outside at least one component's pairwise mean-regression row
+space, or rank two of the difference of the pairwise mean-regression matrices.
+Only one correlation matrix must admit the CFA structure. The numerical
+diagnostics do not certify open support or global identification, and
+failure of a sufficient condition does not imply nonidentification.
+
+The simulation uses three shared continuous predictors, two factors in each
+class, and nonzero effects of every predictor on both factor means and
+membership. The strong scenario has a mixing slope outside both class
+mean-regression row spaces, so all 15 pairs pass condition (a).
+
+~~~r
+library(PMLCFAEFA)
+source("scripts/simulation_latent_covariates.R")
+res <- run_latent_covariates(n=2000, scenario="strong", seed=123,
+                             nstarts=1, oracle_start=FALSE)
+res$comparison
+res$classification
+res$diagnostics$true
+res$diagnostics$estimated
+res$fit$decode$CFA$B
+res$fit$decode$EFA$B
+plot_latent_covariates(res)
+~~~
+
+For a Monte Carlo study use `PML_B=100 PML_N=2000 PML_SCENARIO=strong Rscript
+scripts/simulation_latent_covariates.R`. Use `weak` or `constant` for controls,
+or change `oracle_start` to distinguish optimization from sampling error. The
+oracle result evaluates exactly at the generating parameters using
+`maxit=0, nstarts=1, inference=FALSE`, without estimating any parameters.
+It supplies a reference logCL, classification and local Jacobian rank.
+The pairwise responsibility average is not the full-response posterior.
+
+The compiled score includes derivatives through both Lambda and B in the
+response means. The identification Jacobian uses the joint support of
+membership and factor designs. Cache keys include exact factor covariate
+profiles; caching is bypassed for unique continuous profiles, which makes these
+models substantially more expensive than the constant-mean version. The
+relative observed composite likelihood criterion and BFGS settings are retained.
+
 ## Parameterizations and admissibility
 
-Only free variances, covariance/correlation matrices and ordered thresholds
+Only free positive loadings, variances, covariance/correlation matrices and ordered thresholds
 are transformed. Free variances are exponential. Fully free off-diagonal
 covariance matrices use a normalized Cholesky chart with separate positive
 variances. Diagonal matrices have exponential free diagonals. Arbitrary
@@ -105,7 +169,7 @@ provided for the natural transformed parameters and correlations. Standardized
 and rotated solutions are descriptive; no automatic extra delta method is
 applied to them.
 
-The three cache switches are independent. They retain individual weights and
+The three cache switches are independent. With latent regressions, they use exact covariate profiles when reuse is possible. They retain individual weights and
 the accumulation order; a regression test checks exact equality in the
 tested cases. There is no assumption of independence between pairs for
 inference. CLAIC and CLBIC use trace(H^{-1} J). Regular nested models can
@@ -149,6 +213,8 @@ distribution remain unchanged; oblimin requires optional GPArotation.
 - scripts/check_general.R: checks BFGS convergence, native interface, covariates,
   sandwich covariance, exact fast/slow results, fixed/equality constraints,
   correlated errors, ordered thresholds, Wald and nested tests.
+- scripts/check_latent_covariates.R: verifies factor regressions, the compiled interface, parameter signs, theoretical-configuration diagnostics and short EM updates.
+- scripts/simulation_latent_covariates.R: theorem-aligned simulation with shared continuous predictors, oracle and fitted comparison.
 - scripts/simulation_general.R: Monte Carlo study of bias, empirical SD,
   robust SE, coverage and type-I error, with failed or nonregular fits reported
   separately. Run with PML_B=200 (default) or increase the number of replications.

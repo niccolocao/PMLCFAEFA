@@ -1,13 +1,13 @@
 # General two-class ordinal CFA-EFA model specification.
 pml_class <- function(Lambda, Phi, Psi, Tau, kappa = NULL, nu = NULL,
-                      labels = list(), start = list()) {
+                      labels = list(), start = list(), B = NULL, positive = NULL) {
   Lambda <- as.matrix(Lambda)
   p <- nrow(Lambda)
   k <- ncol(Lambda)
   if (is.null(kappa)) kappa <- rep(0,k)
   if (is.null(nu)) nu <- rep(0,p)
   structure(list(Lambda=Lambda,Phi=as.matrix(Phi),Psi=as.matrix(Psi),
-                 Tau=Tau,kappa=kappa,nu=nu,labels=labels,start=start),
+                 Tau=Tau,kappa=kappa,nu=nu,labels=labels,start=start, B=B, positive=positive),
             class="pml_class")
 }
 
@@ -34,7 +34,7 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
   as.double(unlist(x,use.names=FALSE))
 }
 
-.pml_prepare_data <- function(X,ics,categories,missing) {
+.pml_prepare_data <- function(X,ics,categories,missing,factor_covariates=NULL) {
   X <- as.matrix(X)
   if (!is.numeric(X) || nrow(X)<2L || ncol(X)<2L ||
       any(is.nan(X)) || any(!is.na(X)&(!is.finite(X)|X!=floor(X)|X<1)))
@@ -59,18 +59,30 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
     stop("ics must be a complete numeric design matrix, with one row per subject.")
   if (is.null(colnames(ics))) colnames(ics) <- paste0("x",seq_len(ncol(ics)))
   if (anyDuplicated(colnames(ics))) stop("Covariate names must be unique.")
+  if (is.null(factor_covariates)) factor_covariates <- matrix(0,n0,0L)
+  fc <- as.matrix(factor_covariates)
+  if (!is.numeric(fc) || nrow(fc)!=n0 || any(!is.finite(fc)))
+    stop("factor_covariates must be a complete numeric design with one row per subject.")
+  if (ncol(fc)) {
+    if(is.null(colnames(fc)))colnames(fc)<-paste0("x",seq_len(ncol(fc)))
+    if(anyDuplicated(colnames(fc)))stop("Factor covariate names must be unique.")
+    if(any(vapply(seq_len(ncol(fc)),function(j)length(unique(fc[,j]))<2L,logical(1))))
+      stop("factor_covariates must exclude intercepts and constant columns.")
+  }
   if (missing=="listwise") keep <- complete.cases(X) else keep <- rowSums(!is.na(X))>=2L
-  X <- X[keep,,drop=FALSE]; ics <- ics[keep,,drop=FALSE]
+  X <- X[keep,,drop=FALSE]; ics <- ics[keep,,drop=FALSE]; fc <- fc[keep,,drop=FALSE]
   if (nrow(X)<2L) stop("Insufficient subjects with observed item pairs.")
   pairs <- combn(p,2L)
   pairs <- pairs[,apply(pairs,2,function(z) any(!is.na(X[,z[1]])&!is.na(X[,z[2]]))),drop=FALSE]
   if (!ncol(pairs)) stop("No observed pairs.")
-  list(X=X,ics=ics,c=categories,keep=which(keep),n0=n0,pairs=pairs,missing=missing)
+  if(ncol(fc)&&qr(cbind(1,fc))$rank!=ncol(fc)+1L)
+    stop("Factor covariates and an intercept must have full column rank among retained rows.")
+  list(X=X,ics=ics,fc=fc,c=categories,keep=which(keep),n0=n0,pairs=pairs,missing=missing)
 }
 
 .pml_compile <- function(model,D) {
   if (!inherits(model,"pml_model")) stop("model must be a pml_model.")
-  p <- ncol(D$X); categories <- D$c; ncov <- ncol(D$ics)
+  p <- ncol(D$X); categories <- D$c; ncov <- ncol(D$ics); nf <- ncol(D$fc)
   items <- colnames(D$X)
   records <- list()
   ranges <- list()
@@ -117,7 +129,14 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
     L0 <- matrix(0.65,p,k)
     if (g=="EFA") for (j in seq_len(k)) for (i in seq_len(p))
       L0[i,j] <- (-1)^(i+j)*(0.25+0.07*((i+2*j)%%5))
-    add(C$Lambda,lab("Lambda"),L0,st("Lambda"),rep(0L,p*k),
+    pos <- C$positive
+    if(is.null(pos))pos<-matrix(FALSE,p,k)
+    if(!is.logical(pos)||!identical(dim(pos),c(p,k))||anyNA(pos))
+      stop(g,".positive must be a logical matrix matching Lambda.")
+    if(any(pos&!is.na(C$Lambda)&C$Lambda<=0))
+      stop(g,": positive loadings cannot be fixed to zero or negative values.")
+    L0[pos]<-abs(L0[pos])
+    add(C$Lambda,lab("Lambda"),L0,st("Lambda"),ifelse(as.vector(pos),3L,0L),
         nm(items,fac,"lambda"),paste0(g,".Lambda"))
     for (term in c("Phi","Psi")) {
       A <- C[[term]]
@@ -163,6 +182,15 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
     add(C$kappa,lab("kappa"),rep(if(g=="CFA") 0 else .2,k),st("kappa"),rep(0L,k),
         vecnames(fac,"kappa"),paste0(g,".kappa"))
     add(C$nu,lab("nu"),rep(0,p),st("nu"),rep(0L,p),vecnames(items,"nu"),paste0(g,".nu"))
+    B <- C$B
+    if(is.null(B)) B<-matrix(0,k,nf)
+    if(!is.matrix(B)||!identical(dim(B),c(k,nf)))stop(g,".B must be factor by factor-covariate.")
+    if(nf) {
+      add(B,lab("B"),matrix(0,k,nf),st("B"),rep(0L,k*nf),
+          nm(fac,colnames(D$fc),"B"),paste0(g,".B"))
+    } else {
+      ranges[[paste0(g,".B")]]<-integer()
+    }
   }
   beta <- model$beta
   if (is.null(beta)) beta <- rep(NA_real_,ncov)
@@ -177,7 +205,7 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
     if (length(fixed)>1L) stop("Conflicting fixed values for label ",tab$label[ix[1L]])
     if (length(fixed)==1L) tab$value[ix] <- fixed
   }
-  if (any(tab$kind==1L&!is.na(tab$value)&tab$value<=0)) stop("Fixed variances must be positive.")
+  if (any(tab$kind%in%c(1L,3L)&!is.na(tab$value)&tab$value<=0)) stop("Fixed positive parameters must be strictly positive.")
   free <- is.na(tab$value)
   keys <- unique(tab$key_label[free])
   d <- length(keys)
@@ -202,8 +230,9 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
   # use a positive-definite feasibility check instead of changing the constraints.
   cholmode <- logical(4L)
   a <- target
-  a[kinds==1L] <- log(target[kinds==1L])
-  if (any(!is.finite(a[kinds==1L]))) stop("Free variance starting values must be positive.")
+  positive_ids<-kinds%in%c(1L,3L)
+  if(any(target[positive_ids]<=0))stop("Positive parameters require strictly positive starting values.")
+  a[positive_ids] <- log(target[positive_ids])
   for (h in seq_along(covariance)) {
     ix <- covariance[[h]]$idx
     m <- nrow(ix)
@@ -296,7 +325,12 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
     Tau<-Tau[colnames(D$X)]
     mu<-as.vector(nu+L%*%kappa)
     Sigma<-L%*%P%*%t(L)+R
-    out[[g]]<-list(Lambda=L,Phi=P,Psi=R,Tau=Tau,kappa=kappa,nu=nu,mu=mu,Sigma=Sigma)
+    B<-matrix(get("B"),k,ncol(D$fc),dimnames=list(fac,colnames(D$fc)))
+    A<-L%*%B
+    factor_mean<-sweep(D$fc%*%t(B),2,kappa,"+")
+    conditional_mu<-sweep(factor_mean%*%t(L),2,nu,"+")
+    out[[g]]<-list(Lambda=L,Phi=P,Psi=R,Tau=Tau,kappa=kappa,nu=nu,mu=mu,Sigma=Sigma,
+                   B=B,A=A,factor_mean=factor_mean,conditional_mu=conditional_mu)
   }
   out$beta<-setNames(b[C$ranges$beta],colnames(D$ics))
   out

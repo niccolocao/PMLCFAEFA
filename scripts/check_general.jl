@@ -121,7 +121,7 @@ function ad_ll(a,pl,D)
         L=reshape(b[B.L],pl.p,B.q)
         Phi=reshape(b[B.Phi],B.q,B.q)
         Psi=reshape(b[B.Psi],pl.p,pl.p)
-        (mu=b[B.nu]+L*b[B.kappa],Sigma=L*Phi*transpose(L)+Psi,tau=b[B.tau])
+        (mu=b[B.nu]+L*b[B.kappa],A=L*reshape(b[B.B],B.q,pl.nfactor),Sigma=L*Phi*transpose(L)+Psi,tau=b[B.tau])
     end
     pi=G.logistic.(D.ics*b[pl.beta])
     ll=zero(eltype(a))
@@ -130,11 +130,12 @@ function ad_ll(a,pl,D)
         for r in pair.rows
             x,y=D.X[r,i],D.X[r,j]
             prob=map(models) do M
+                mu=pl.nfactor==0 ? M.mu : M.mu+M.A*D.fc[r,:]
                 si=sqrt(M.Sigma[i,i]);sj=sqrt(M.Sigma[j,j])
-                l=x==1 ? -Inf : (M.tau[pl.offsets[i]+x-1]-M.mu[i])/si
-                u=x==pl.c[i] ? Inf : (M.tau[pl.offsets[i]+x]-M.mu[i])/si
-                m=y==1 ? -Inf : (M.tau[pl.offsets[j]+y-1]-M.mu[j])/sj
-                v=y==pl.c[j] ? Inf : (M.tau[pl.offsets[j]+y]-M.mu[j])/sj
+                l=x==1 ? -Inf : (M.tau[pl.offsets[i]+x-1]-mu[i])/si
+                u=x==pl.c[i] ? Inf : (M.tau[pl.offsets[i]+x]-mu[i])/si
+                m=y==1 ? -Inf : (M.tau[pl.offsets[j]+y-1]-mu[j])/sj
+                v=y==pl.c[j] ? Inf : (M.tau[pl.offsets[j]+y]-mu[j])/sj
                 G.ad_rectangle(l,u,m,v,M.Sigma[i,j]/(si*sj))
             end
             ll+=log(pi[r]*prob[1]+(1-pi[r])*prob[2])
@@ -155,3 +156,62 @@ for f in (false,true),g in (false,true),e in (false,true)
     @assert isequal(Q0.ll,Q.ll) && isequal(Q0.G,Q.G)
 end
 println("General analytic gradient, transformation Jacobian, variable categories, missing pairs, and cache tests passed.")
+
+# Subject-specific means: independent AD observed objective and Q gradients,
+# positive anchor chart, repeated-profile cache and individual score accumulation.
+let
+    p=3;q=2;K=2;nf=2;ncov=3;cv=[3,4,3]
+    blocks,be,ns=G.layouts(p,q,K,sum(cv.-1),ncov,nf)
+    b=zeros(ns);C,E=blocks
+    b[C.L]=vec([.75 0.;.6 0.;0. .8])
+    b[E.L]=vec([.55 0.;-.4 .7;.5 -.35])
+    b[C.Phi]=vec([1. .2;.2 1.]);b[E.Phi]=vec(Matrix{Float64}(I,K,K))
+    b[C.Psi]=vec(Matrix{Float64}(I,p,p));b[E.Psi]=vec(diagm([.8,1.1,.9]))
+    b[C.tau]=[-1.,.8,-1.2,.05,1.,-.9,.7];b[E.tau]=copy(b[C.tau]);b[E.tau[5]]=1.35
+    b[E.kappa]=[.3,-.25]
+    b[C.B]=vec([.30 -.25;.10 .40]);b[E.B]=vec([-.45 .20;.25 -.15])
+    b[be]=[.1,.85,-.65]
+    ids=zeros(Int,ns);a=Float64[];kinds=Int[]
+    function free(slot,val,kind=0)
+        push!(a,val);push!(kinds,kind);ids[slot]=length(a)
+    end
+    free(C.L[1],log(b[C.L[1]]),3);free(C.L[2],b[C.L[2]])
+    free(E.L[1],log(b[E.L[1]]),3);free(E.L[5],log(b[E.L[5]]),3)
+    free(E.L[2],b[E.L[2]]);free(E.Psi[1],log(b[E.Psi[1]]),1)
+    for slot in vcat(collect(C.B),collect(E.B),collect(E.kappa),collect(be))
+        free(slot,b[slot])
+    end
+    d=length(a)
+    pl=G.Plan(p,cv,q,K,ncov,ids,b,kinds,Int[],fill(-Inf,d),fill(Inf,d),
+              [Int[] for _ in 1:d],falses(4),nf)
+    xx=[1 1 1;2 3 2;3 4 3;1 2 1;2 2 2;3 1 0;0 4 2;2 3 1]
+    fc=[-1. .3; .2 -.5; .9 .2; -1. .3; .2 -.5;0. .6;.4 -.8;.9 .2]
+    ic=hcat(ones(size(xx,1)),fc)
+    D=G.Data(xx,ic,cv,fc)
+    @assert D.nprofiles==5
+    @assert isapprox(G.decode_jacobian(a,pl)[2],ForwardDiff.jacobian(x->G.decode(x,pl),a);atol=1e-12)
+    F=G.evaluate(a,pl,D;gradient=true,individual=true,posterior=true,
+                  fast=false,fast_gradient=false,fast_estep=false)
+    ad=ForwardDiff.gradient(x->ad_ll(x,pl,D),a)
+    @assert isapprox(F.ll,ad_ll(a,pl,D);atol=2e-6,rtol=0)
+    @assert isapprox(vec(sum(F.G,dims=2)),ad;atol=2e-6,rtol=2e-6)
+    agg=G.evaluate(a,pl,D;gradient=true,individual=false)
+    @assert isapprox(vec(agg.G),vec(sum(F.G,dims=2));atol=1e-10)
+    Q0=G.evaluate(a,pl,D;T=F.post,gradient=true,fast=false,fast_gradient=false)
+    qfd=similar(a)
+    for j in eachindex(a)
+        h=1e-5;u=copy(a);v=copy(a);u[j]+=h;v[j]-=h
+        qfd[j]=(G.evaluate(u,pl,D;T=F.post).ll-G.evaluate(v,pl,D;T=F.post).ll)/(2h)
+    end
+    @assert isapprox(vec(Q0.G),qfd;atol=2e-5,rtol=2e-5)
+    for f in (false,true),g in (false,true),e in (false,true)
+        Z=G.evaluate(a,pl,D;gradient=true,individual=true,posterior=true,
+           fast=f,fast_gradient=g,fast_estep=e)
+        @assert isequal(F.ll,Z.ll)&&isequal(F.G,Z.G)&&isequal(F.post,Z.post)
+        Q=G.evaluate(a,pl,D;T=F.post,gradient=true,fast=f,fast_gradient=g)
+        @assert isequal(Q0.ll,Q.ll)&&isequal(Q0.G,Q.G)
+    end
+    rank,complete,sv=G.identification(a,pl,D;maxrows=10000)
+    @assert rank==length(a)&&complete
+    println("Conditional latent mean regression analytic gradient, Q, positive signs, cache and rank passed.")
+end

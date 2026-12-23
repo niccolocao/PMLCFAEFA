@@ -1,5 +1,5 @@
 library(PMLCFAEFA)
-stopifnot(packageVersion("PMLCFAEFA")=="0.2.0")
+stopifnot(packageVersion("PMLCFAEFA")=="0.3.0")
 set.seed(173)
 n<-240L
 p<-4L

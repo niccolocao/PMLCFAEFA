@@ -10,10 +10,11 @@ struct Layout
     tau::UnitRange{Int}
     kappa::UnitRange{Int}
     nu::UnitRange{Int}
+    B::UnitRange{Int}
     q::Int
 end
 
-function layouts(p,q,K,nt,ncov)
+function layouts(p,q,K,nt,ncov,nfactor=0)
     at=0
     function take(n)
         r=(at+1):(at+n)
@@ -22,13 +23,14 @@ function layouts(p,q,K,nt,ncov)
     end
     blocks=ntuple(2) do g
         k=g==1 ? q : K
-        Layout(take(p*k),take(k*k),take(p*p),take(nt),take(k),take(p),k)
+        Layout(take(p*k),take(k*k),take(p*p),take(nt),take(k),take(p),take(k*nfactor),k)
     end
     blocks,take(ncov),at
 end
 
 struct Plan
     p::Int
+    nfactor::Int
     c::Vector{Int}
     offsets::Vector{Int}
     blocks::NTuple{2,Layout}
@@ -43,15 +45,16 @@ struct Plan
     cholmode::Vector{Bool}
 end
 
-function Plan(p,c,q::Int,K::Int,ncov::Int,ids,fixed,kinds,order,lo,hi,pred,cholmode)
+function Plan(p,c,q::Int,K::Int,ncov::Int,ids,fixed,kinds,order,lo,hi,pred,cholmode,nfactor::Int=0)
     offsets=cumsum(vcat(0,c .- 1))
-    blocks,beta,ns=layouts(p,q,K,offsets[end],ncov)
+    blocks,beta,ns=layouts(p,q,K,offsets[end],ncov,nfactor)
     length(ids)==length(fixed)==ns || error("Invalid natural parameter layout")
     d=length(kinds)
     all(i->0<=i<=d,ids) || error("Invalid parameter IDs")
     length(lo)==length(hi)==length(pred)==d || error("Invalid threshold plan")
     length(cholmode)==4 || error("Invalid covariance modes")
-    Plan(p,c,offsets,blocks,beta,ids,fixed,kinds,order,lo,hi,pred,Vector{Bool}(cholmode))
+    all(k->k in (0,1,2,3),kinds) || error("Invalid parameter transformation")
+    Plan(p,nfactor,c,offsets,blocks,beta,ids,fixed,kinds,order,lo,hi,pred,Vector{Bool}(cholmode))
 end
 
 # Stable evaluation of the existing logistic mixing link.
@@ -86,8 +89,9 @@ function decode(a,pl::Plan)
     for k in 1:d
         if pl.kinds[k]==0
             z[k]=a[k]
-        elseif pl.kinds[k]==1
+        elseif pl.kinds[k] in (1,3)
             z[k]=exp(a[k])
+            isfinite(z[k]) && z[k]>0 || throw(DomainError("Invalid positive parameter"))
         end
     end
     for k in pl.order
@@ -132,7 +136,7 @@ function decode_jacobian(a,pl)
     for k in 1:d
         if pl.kinds[k]==0
             z[k]=a[k];Dz[k,k]=1.
-        elseif pl.kinds[k]==1
+        elseif pl.kinds[k] in (1,3)
             z[k]=exp(a[k]);Dz[k,k]=z[k]
         end
     end
@@ -217,7 +221,9 @@ function natural_model(b,pl)
         tau=b[B.tau]
         kappa=b[B.kappa]
         nu=b[B.nu]
-        all(isfinite,L) && all(isfinite,Phi) && all(isfinite,Psi) &&
+        Bregr=reshape(b[B.B],B.q,pl.nfactor)
+        A=L*Bregr
+        all(isfinite,Bregr) && all(isfinite,A) && all(isfinite,L) && all(isfinite,Phi) && all(isfinite,Psi) &&
             all(isfinite,tau) && all(isfinite,kappa) && all(isfinite,nu) ||
             throw(DomainError("Nonfinite natural parameter"))
         isposdef(Symmetric(Phi)) && isposdef(Symmetric(Psi)) ||
@@ -230,7 +236,7 @@ function natural_model(b,pl)
         Sigma=L*Phi*transpose(L)+Psi
         all(isfinite,mu) && all(isfinite,Sigma) && isposdef(Symmetric(Sigma)) ||
             throw(DomainError("Invalid implied covariance"))
-        (;L,Phi,Psi,tau,kappa,nu,mu,Sigma)
+        (;L,Phi,Psi,tau,kappa,nu,B=Bregr,A,mu,Sigma)
     end
     beta=b[pl.beta]
     all(isfinite,beta) || throw(DomainError("Nonfinite mixing coefficient"))
@@ -246,12 +252,15 @@ end
 struct Data
     X::Matrix{Int}
     ics::Matrix{Float64}
+    fc::Matrix{Float64}
+    profile::Vector{Int}
+    nprofiles::Int
     pairs::Vector{PairData}
 end
 
-function Data(X,ics,c::AbstractVector{<:Integer})
+function Data(X,ics,c::AbstractVector{<:Integer},fc=zeros(size(X,1),0))
     n,p=size(X)
-    size(ics,1)==n && length(c)==p && all(isfinite,ics) || error("Invalid dimensions or covariates")
+    size(ics,1)==size(fc,1)==n && length(c)==p && all(isfinite,ics) && all(isfinite,fc) || error("Invalid dimensions or covariates")
     all(j->all(x->0<=x<=c[j],X[:,j]),1:p) || error("Invalid category")
     pairs=PairData[]
     for i in 1:p-1, j in i+1:p
@@ -260,30 +269,39 @@ function Data(X,ics,c::AbstractVector{<:Integer})
         push!(pairs,PairData(i,j,rows,[X[r,i]+(X[r,j]-1)*c[i] for r in rows]))
     end
     isempty(pairs) && error("No observed item pairs")
-    Data(Matrix{Int}(X),Matrix{Float64}(ics),pairs)
+    profile=ones(Int,n)
+    nprofiles=1
+    if size(fc,2)>0
+        lookup=Dict{Tuple,Int}()
+        for r in 1:n
+            profile[r]=get!(lookup,Tuple(fc[r,:]),length(lookup)+1)
+        end
+        nprofiles=length(lookup)
+    end
+    Data(Matrix{Int}(X),Matrix{Float64}(ics),Matrix{Float64}(fc),profile,nprofiles,pairs)
 end
 
 const N01=Normal()
 const PMIN=2.2204e-16
 
-function bounds(M,pl,i,a)
+function bounds(M,pl,i,a,mu=M.mu)
     l=a==1 ? -Inf : M.tau[pl.offsets[i]+a-1]
     u=a==pl.c[i] ? Inf : M.tau[pl.offsets[i]+a]
     v=M.Sigma[i,i]
     s=sqrt(v)
-    (l-M.mu[i])/s,(u-M.mu[i])/s,s
+    (l-mu[i])/s,(u-mu[i])/s,s
 end
 
-function pair_bounds(M,pl,i,j,a,b)
-    l,u,si=bounds(M,pl,i,a)
-    m,v,sj=bounds(M,pl,j,b)
+function pair_bounds(M,pl,i,j,a,b,mu=M.mu)
+    l,u,si=bounds(M,pl,i,a,mu)
+    m,v,sj=bounds(M,pl,j,b,mu)
     rho=M.Sigma[i,j]/(si*sj)
     abs(rho)<1 || throw(DomainError(rho,"Invalid bivariate correlation"))
     l,u,m,v,si,sj,rho
 end
 
-function probability(M,pl,i,j,a,b)
-    l,u,m,v,si,sj,rho=pair_bounds(M,pl,i,j,a,b)
+function probability(M,pl,i,j,a,b,mu=M.mu)
+    l,u,m,v,si,sj,rho=pair_bounds(M,pl,i,j,a,b,mu)
     bvnP(l,u,m,v,rho,false)
 end
 
@@ -293,8 +311,8 @@ safeprod(a,b)=isfinite(b) ? a*b : 0.0
 
 # Analytic derivatives of the rectangle probability w.r.t. four thresholds,
 # two latent-response means, two variances, and the off-diagonal covariance.
-function terms(M,pl,i,j,a,b)
-    l,u,m,v,si,sj,r=pair_bounds(M,pl,i,j,a,b)
+function terms(M,pl,i,j,a,b,mu=M.mu)
+    l,u,m,v,si,sj,r=pair_bounds(M,pl,i,j,a,b,mu)
     P=bvnP(l,u,m,v,r,false)
     if P<=PMIN || P>=1
         return (P,0.,0.,0.,0.,0.,0.,0.,0.,0.)
@@ -310,29 +328,35 @@ function terms(M,pl,i,j,a,b)
     (P,dl/si,du/si,dm/sj,dv/sj,-(dl+du)/si,-(dm+dv)/sj,dvi,dvj,dr/(si*sj))
 end
 
-function cached_terms!(cache,seen,k,M,pl,i,j,a,b)
+function cached_terms!(cache,seen,k,M,pl,i,j,a,b,mu=M.mu)
     if !seen[k]
-        cache[k]=terms(M,pl,i,j,a,b)
+        cache[k]=terms(M,pl,i,j,a,b,mu)
         seen[k]=true
     end
     cache[k]
 end
 
-function cached_prob!(cache,seen,k,M,pl,i,j,a,b)
+function cached_prob!(cache,seen,k,M,pl,i,j,a,b,mu=M.mu)
     if !seen[k]
-        cache[k]=probability(M,pl,i,j,a,b)
+        cache[k]=probability(M,pl,i,j,a,b,mu)
         seen[k]=true
     end
     cache[k]
 end
 
-function add_terms!(m,S,t,pl,i,j,a,b,k,d,w)
+function add_terms!(m,S,t,pl,i,j,a,b,k,d,w,mx=nothing,x=nothing)
     a>1 && (t[pl.offsets[i]+a-1,k]+=w*d[2])
     a<pl.c[i] && (t[pl.offsets[i]+a,k]+=w*d[3])
     b>1 && (t[pl.offsets[j]+b-1,k]+=w*d[4])
     b<pl.c[j] && (t[pl.offsets[j]+b,k]+=w*d[5])
     m[i,k]+=w*d[6]
     m[j,k]+=w*d[7]
+    if mx!==nothing
+        for h in eachindex(x)
+            mx[i,h,k]+=w*d[6]*x[h]
+            mx[j,h,k]+=w*d[7]*x[h]
+        end
+    end
     S[i,i,k]+=w*d[8]
     S[j,j,k]+=w*d[9]
     x=w*d[10]/2
@@ -341,10 +365,15 @@ function add_terms!(m,S,t,pl,i,j,a,b,k,d,w)
     nothing
 end
 
-function chain!(out,B,M,m,S,t,k)
+function chain!(out,B,M,m,S,t,k,mx=nothing)
     v=@view m[:,k]
     A=@view S[:,:,k]
     out[B.L,k]=vec(v*transpose(M.kappa)+2*A*M.L*M.Phi)
+    if mx!==nothing
+        V=@view mx[:,:,k]
+        out[B.L,k]+=vec(V*transpose(M.B))
+        out[B.B,k]=vec(transpose(M.L)*V)
+    end
     out[B.Phi,k]=vec(transpose(M.L)*A*M.L)
     out[B.Psi,k]=vec(A)
     out[B.tau,k]=t[:,k]
@@ -359,6 +388,8 @@ function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
                       fast=true, fast_gradient=true, fast_estep=true, posterior=false)
     M,beta=natural_model(b,pl)
     n,p=size(D.X)
+    nf=pl.nfactor
+    size(D.fc,2)==nf || error("Factor covariate dimension mismatch")
     η=D.ics*beta
     π=logistic.(η)
     lp=logpi.(η)
@@ -368,6 +399,11 @@ function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
     m=ntuple(_->zeros(p,nacc),2)
     S=ntuple(_->zeros(p,p,nacc),2)
     t=ntuple(_->zeros(nt,nacc),2)
+    mx=nf>0 ? ntuple(_->zeros(p,nf,nacc),2) : (nothing,nothing)
+    mus=nf>0 ? map(g->M[g].mu .+ M[g].A*transpose(D.fc),1:2) : nothing
+    if nf>0
+        all(A->all(isfinite,A),mus) || throw(DomainError("Nonfinite conditional mean"))
+    end
     B=zeros(length(beta),nacc)
     lls=zeros(n)
     post=posterior ? fill(NaN,n,length(D.pairs)) : zeros(0,0)
@@ -375,14 +411,29 @@ function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
     for (idx,pair) in enumerate(D.pairs)
         i,j=pair.i,pair.j
         nc=pl.c[i]*pl.c[j]
-        pc=ntuple(_->Vector{Float64}(undef,nc),2)
-        ps=ntuple(_->falses(nc),2)
-        gc=ntuple(_->Vector{NTuple{10,Float64}}(undef,nc),2)
-        gs=ntuple(_->falses(nc),2)
+        # Response cells alone are not cache keys when conditional means vary.
+        # Avoid allocating per-profile caches when all factor designs are unique.
+        cancache=(D.nprofiles==1 || D.nprofiles<n) && nc*D.nprofiles<=100000
+        cp=cachep&&cancache
+        cg=fast_gradient&&cancache
+        ncache=nc*D.nprofiles
+        pc=ntuple(_->Vector{Float64}(undef,cp ? ncache : 0),2)
+        ps=ntuple(_->falses(cp ? ncache : 0),2)
+        gc=ntuple(_->Vector{NTuple{10,Float64}}(undef,gradient&&cg ? ncache : 0),2)
+        gs=ntuple(_->falses(gradient&&cg ? ncache : 0),2)
         for (r,cell) in zip(pair.rows,pair.cells)
             a=D.X[r,i]; bcat=D.X[r,j]
-            P1=cachep ? cached_prob!(pc[1],ps[1],cell,M[1],pl,i,j,a,bcat) : probability(M[1],pl,i,j,a,bcat)
-            P2=cachep ? cached_prob!(pc[2],ps[2],cell,M[2],pl,i,j,a,bcat) : probability(M[2],pl,i,j,a,bcat)
+            key=cell+(D.profile[r]-1)*nc
+            mu1=nf==0 ? M[1].mu : view(mus[1],:,r)
+            mu2=nf==0 ? M[2].mu : view(mus[2],:,r)
+            if gradient
+                d1=cg ? cached_terms!(gc[1],gs[1],key,M[1],pl,i,j,a,bcat,mu1) : terms(M[1],pl,i,j,a,bcat,mu1)
+                d2=cg ? cached_terms!(gc[2],gs[2],key,M[2],pl,i,j,a,bcat,mu2) : terms(M[2],pl,i,j,a,bcat,mu2)
+            end
+            P1=cp ? cached_prob!(pc[1],ps[1],key,M[1],pl,i,j,a,bcat,mu1) :
+                gradient ? d1[1] : probability(M[1],pl,i,j,a,bcat,mu1)
+            P2=cp ? cached_prob!(pc[2],ps[2],key,M[2],pl,i,j,a,bcat,mu2) :
+                gradient ? d2[1] : probability(M[2],pl,i,j,a,bcat,mu2)
             if T===nothing
                 mass=π[r]*P1+(1-π[r])*P2
                 w=π[r]*P1/mass
@@ -394,10 +445,9 @@ function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
             posterior && (post[r,idx]=w)
             if gradient
                 k=individual ? r : 1
-                d1=fast_gradient ? cached_terms!(gc[1],gs[1],cell,M[1],pl,i,j,a,bcat) : terms(M[1],pl,i,j,a,bcat)
-                d2=fast_gradient ? cached_terms!(gc[2],gs[2],cell,M[2],pl,i,j,a,bcat) : terms(M[2],pl,i,j,a,bcat)
-                add_terms!(m[1],S[1],t[1],pl,i,j,a,bcat,k,d1,w/P1)
-                add_terms!(m[2],S[2],t[2],pl,i,j,a,bcat,k,d2,(1-w)/P2)
+                x=nf==0 ? nothing : view(D.fc,r,:)
+                add_terms!(m[1],S[1],t[1],pl,i,j,a,bcat,k,d1,w/P1,mx[1],x)
+                add_terms!(m[2],S[2],t[2],pl,i,j,a,bcat,k,d2,(1-w)/P2,mx[2],x)
                 for z in eachindex(beta)
                     B[z,k]+=(w-π[r])*D.ics[r,z]
                 end
@@ -407,7 +457,7 @@ function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
     G=zeros(length(b),gradient ? nacc : 0)
     if gradient
         for k in 1:nacc, g in 1:2
-            chain!(G,pl.blocks[g],M[g],m[g],S[g],t[g],k)
+            chain!(G,pl.blocks[g],M[g],m[g],S[g],t[g],k,mx[g])
         end
         G[pl.beta,:]=B
     end
@@ -468,6 +518,7 @@ end
 # support. Full column rank establishes regular local identification; a deficient
 # truncated check is inconclusive. This does not claim global identification.
 function identification(a,pl,D; maxrows=20000)
+    pl.nfactor>0 && return identification_regression(a,pl,D;maxrows)
     b,J,_=decode_jacobian(a,pl)
     M,beta=natural_model(b,pl)
     d=length(a)
@@ -520,6 +571,54 @@ function identification(a,pl,D; maxrows=20000)
     s=svdvals(A)
     tol=maximum(size(A))*eps(Float64)*max(1.,maximum(s))*100
     (count(>(tol),s),complete,s)
+end
+
+# Local probability Jacobian with conditional means and both designs.
+function identification_regression(a,pl,D;maxrows=20000)
+    b,J,_=decode_jacobian(a,pl)
+    M,beta=natural_model(b,pl)
+    d=length(a);nf=pl.nfactor;ncov=length(beta)
+    profiles=unique(hcat(D.ics,D.fc),dims=1)
+    nprofiles=size(profiles,1)
+    totalcells=sum(pl.c[P.i]*pl.c[P.j] for P in D.pairs)
+    keep=min(nprofiles,max(1,div(maxrows,totalcells)))
+    if keep<nprofiles
+        ix=keep==1 ? [1] : unique(round.(Int,range(1,nprofiles,length=keep)))
+        profiles=profiles[ix,:]
+    end
+    nrows=min(maxrows,size(profiles,1)*totalcells)
+    A=zeros(nrows,d)
+    Jbeta=J[pl.beta,:]
+    h=0
+    m=zeros(pl.p,1);mx=zeros(pl.p,nf,1);S=zeros(pl.p,pl.p,1);t=zeros(pl.offsets[end],1)
+    temp=zeros(length(b),1);G=zeros(length(b),2);P=zeros(2)
+    for r in axes(profiles,1)
+        x=view(profiles,r,ncov+1:ncov+nf)
+        u=vec(profiles[r,1:ncov])
+        pi=logistic(dot(u,beta))
+        mu=map(g->M[g].mu+M[g].A*x,1:2)
+        mixder=pi*(1-pi)*transpose(Jbeta)*u
+        for pair in D.pairs
+            i,j=pair.i,pair.j
+            for a1 in 1:pl.c[i],a2 in 1:pl.c[j]
+                h>=nrows && break
+                for g in 1:2
+                    fill!(m,0.);fill!(mx,0.);fill!(S,0.);fill!(t,0.);fill!(temp,0.)
+                    dt=terms(M[g],pl,i,j,a1,a2,mu[g]);P[g]=dt[1]
+                    add_terms!(m,S,t,pl,i,j,a1,a2,1,dt,1.,mx,x)
+                    chain!(temp,pl.blocks[g],M[g],m,S,t,1,mx)
+                    G[:,g]=vec(temp)
+                end
+                h+=1
+                A[h,:]=transpose(J)*(pi*G[:,1]+(1-pi)*G[:,2])+(P[1]-P[2])*mixder
+            end
+            h>=nrows && break
+        end
+        h>=nrows && break
+    end
+    s=svdvals(A[1:h,:])
+    tol=maximum(size(A))*eps(Float64)*max(1.,maximum(s))*100
+    (count(>(tol),s),keep==nprofiles&&h==nprofiles*totalcells,s)
 end
 
 function bfgs_options(inner_maxit; gtol=nothing)
@@ -647,7 +746,9 @@ function read_request(v)
     ints(n)=Int.(take(n))
     header=ints(12)
     magic,n,p,q,K,ncov,d,ns,maxit,inner,nstarts,seed=header
-    magic==20200 || error("Incompatible general model request")
+    magic in (20200,20300) || error("Incompatible general model request")
+    nf=magic==20300 ? only(ints(1)) : 0
+    nf>=0 || error("Invalid factor covariate dimension")
     controls=take(8)
     tol=controls[1]
     gtol=controls[2]==-1 ? nothing : controls[2]
@@ -657,6 +758,7 @@ function read_request(v)
     c=ints(p)
     X=reshape(ints(n*p),n,p)
     ics=reshape(take(n*ncov),n,ncov)
+    fc=reshape(take(n*nf),n,nf)
     ids=ints(ns)
     fixed=take(ns)
     kinds=ints(d)
@@ -666,9 +768,9 @@ function read_request(v)
     cholmode=Bool.(ints(4))
     a=take(d)
     pos[]==length(v)+1 || error("Trailing general model request data")
-    pl=Plan(p,c,q,K,ncov,ids,fixed,kinds,order,lo,hi,pred,cholmode)
-    D=Data(X,ics,c)
-    (;pl,D,a,tol,gtol,maxit,inner_maxit=inner,nstarts,seed,fast,fast_gradient=fg,
+    pl=Plan(p,c,q,K,ncov,ids,fixed,kinds,order,lo,hi,pred,cholmode,nf)
+    D=Data(X,ics,c,fc)
+    (;pl,D,a,magic,tol,gtol,maxit,inner_maxit=inner,nstarts,seed,fast,fast_gradient=fg,
        fast_estep=fe,verbose,inference,max_id_rows)
 end
 
@@ -678,7 +780,7 @@ function run(v)
         nstarts=R.nstarts,seed=R.seed,fast=R.fast,fast_gradient=R.fast_gradient,
         fast_estep=R.fast_estep,verbose=R.verbose,inference=R.inference,max_id_rows=R.max_id_rows)
     B=F.best
-    h=[20200.,B.status,B.ll,length(B.trace)-1,B.start,F.attempted,F.rank,
+    h=[Float64(R.magic),B.status,B.ll,length(B.trace)-1,B.start,F.attempted,F.rank,
        F.complete,length(B.trace),length(B.inner),length(F.sv),size(F.scores,1),
        size(F.post,2),F.tfit,F.tinfer,F.nonsmooth]
     vcat(h,F.a,F.b,F.gradient,vec(F.J),vec(F.H),vec(F.scores),vec(F.post),

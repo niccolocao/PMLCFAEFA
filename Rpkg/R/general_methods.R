@@ -65,8 +65,8 @@ wald_test <- function(fit,L=NULL,rhs=0) {
   for(i in seq_len(nrow(L))){
     active<-which(L[i,]!=0)
     if(!length(active)||all(W$fixed[active]))stop("A hypothesis must involve an estimated parameter.")
-    if(length(active)==1L&&W$parameter_type[active]=="variance"&&rhs[i]/L[i,active]<=0)
-      stop("A zero or negative variance null is not a regular Wald hypothesis.")
+    if(length(active)==1L&&W$parameter_type[active]%in%c("variance","positive")&&rhs[i]/L[i,active]<=0)
+      stop("A zero or negative null for a positive parameter is not a regular Wald hypothesis.")
     if(length(active)==2L&&rhs[i]==0&&all(W$parameter_type[active]=="threshold")&&
        L[i,active[1]]==-L[i,active[2]]){
       # Adjacent or nonadjacent thresholds of the same item cannot coincide.
@@ -86,12 +86,14 @@ wald_test <- function(fit,L=NULL,rhs=0) {
 # Check nesting on natural slots, not on internal Cholesky coordinates.
 .pml_nested <- function(restricted,full) {
   a<-restricted$.internal; b<-full$.internal
-  if(!identical(a$data$X,b$data$X)||!identical(a$data$ics,b$data$ics)||
+  if(!identical(a$data$X,b$data$X)||!identical(a$data$ics,b$data$ics)||!identical(a$data$fc,b$data$fc)||
      !identical(a$data$keep,b$data$keep)||!identical(a$data$c,b$data$c)||
      !identical(a$data$pairs,b$data$pairs)||!identical(a$data$missing,b$data$missing)||
      !identical(a$compiler$tab$name,b$compiler$tab$name))
     stop("Nested comparison requires identical data, observed pairs and natural model dimensions.")
   R<-a$compiler$tab;F<-b$compiler$tab
+  for(i in which(F$kind==3L&!F$fixed))if(!(R$kind[i]==3L||(R$fixed[i]&&R$value[i]>0)))
+    stop("Restricted model does not preserve a positive loading constraint.")
   for(i in which(F$fixed)){
     if(!R$fixed[i]||R$value[i]!=F$value[i])stop("Restricted model does not preserve a full-model fixed value.")
   }
@@ -171,11 +173,14 @@ rotate <- function(fit,method=c("varimax","oblimin","promax"),rotation=NULL,tole
     stop("rotation must be a finite nonsingular factor transformation.")
   Ai<-solve(A)
   E$Lambda<-L%*%A;E$Phi<-Ai%*%E$Phi%*%t(Ai);E$kappa<-drop(Ai%*%E$kappa)
+  E$B<-Ai%*%E$B;E$A<-E$Lambda%*%E$B
   C<-fit$.internal$compiler;b<-fit$.internal$natural
   b[C$ranges[["EFA.Lambda"]]]<-E$Lambda
   b[C$ranges[["EFA.Phi"]]]<-E$Phi
   b[C$ranges[["EFA.kappa"]]]<-E$kappa
+  b[C$ranges[["EFA.B"]]]<-E$B
   tab<-C$tab
+  if(any(b[tab$kind==3L]<=0))stop("The rotation violates a positive loading constraint.")
   if(any(abs(b[tab$fixed]-tab$value[tab$fixed])>tolerance))
     stop("The rotation violates fixed model constraints.")
   for(id in unique(tab$id[!tab$fixed])){
@@ -184,8 +189,11 @@ rotate <- function(fit,method=c("varimax","oblimin","promax"),rotation=NULL,tole
   }
   E$mu<-drop(E$nu+E$Lambda%*%E$kappa)
   E$Sigma<-E$Lambda%*%E$Phi%*%t(E$Lambda)+E$Psi
+  E$factor_mean<-sweep(fit$.internal$data$fc%*%t(E$B),2,E$kappa,"+")
+  E$conditional_mu<-sweep(E$factor_mean%*%t(E$Lambda),2,E$nu,"+")
   if(!isTRUE(all.equal(E$mu,fit$decode$EFA$mu,tolerance=tolerance))||
-     !isTRUE(all.equal(unname(E$Sigma),unname(fit$decode$EFA$Sigma),tolerance=tolerance)))
+     !isTRUE(all.equal(unname(E$Sigma),unname(fit$decode$EFA$Sigma),tolerance=tolerance))||
+     !isTRUE(all.equal(unname(E$A),unname(fit$decode$EFA$A),tolerance=tolerance)))
     stop("Rotation did not preserve the implied distribution.")
   list(decode=E,rotation=A,method=if(exists("method"))method[1] else "custom",
        inference="Original fit inference is not automatically rotated.")
