@@ -15,19 +15,41 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: '1.11.4'
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: 'release'
           use-public-rspm: true
+      - name: Parse all R source and test files
+        run: |
+          Rscript -e 'for (f in c(list.files("Rpkg/R", "[.]R$", full.names=TRUE), list.files("scripts", "[.]R$", full.names=TRUE))) { cat(f, "\n"); parse(f) }'
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.11.4'
       - name: Validate Julia reference likelihood and analytic gradients
         run: |
           julia --startup-file=no scripts/prepare.jl
           julia --startup-file=no --project=julia/PMLRBridge scripts/check_general.jl
+      - name: Validate R model and simulation over uncompiled Julia transport
+        run: Rscript scripts/check_source_transport.R
+      - name: Restore native Julia bundle
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: Rpkg/inst/julia
+          key: pmlr-linux-x64-julia-1.11.4-${{ hashFiles('julia/**', 'scripts/build.jl', 'scripts/prepare.jl') }}
       - name: Build native Linux package
-        run: bash scripts/build-linux.sh
+        run: |
+          if [ "${{ steps.native-cache.outputs.cache-hit }}" = "true" ]; then
+            R CMD build Rpkg
+          else
+            bash scripts/build-linux.sh
+          fi
+      - name: Save native Julia bundle before R installation
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: Rpkg/inst/julia
+          key: pmlr-linux-x64-julia-1.11.4-${{ hashFiles('julia/**', 'scripts/build.jl', 'scripts/prepare.jl') }}
       - name: Install compiled R package
         run: R CMD INSTALL PMLCFAEFA_0.3.0.tar.gz
       - name: Test model specification and robust inference in R

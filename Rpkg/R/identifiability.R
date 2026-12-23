@@ -100,12 +100,15 @@
   # A rank-two off-block covariance is a direct incompatibility certificate.
   if(q>1L)for(j in seq_len(q-1L))for(h in (j+1L):q)
     if(.pml_rank(cov2cor(E$Sigma)[active[,j],active[,h],drop=FALSE],tol)>1L)cfaE<-FALSE
+  marginal_thresholds_differ<-vapply(seq_len(p),function(i) {
+    ac<-(A$Tau[[i]]-A$mu[i])/sqrt(A$Sigma[i,i])
+    ae<-(E$Tau[[i]]-E$mu[i])/sqrt(E$Sigma[i,i])
+    max(abs(ac-ae))>tol
+  },logical(1))
   distinct<-max(abs(cov2cor(A$Sigma)-cov2cor(E$Sigma)))>tol ||
     max(abs(sweep(A$A,1,sqrt(diag(A$Sigma)),"/")-
             sweep(E$A,1,sqrt(diag(E$Sigma)),"/")))>tol ||
-    any(vapply(seq_len(p),function(i) max(abs(
-      (A$Tau[[i]]-A$mu[i])/sqrt(A$Sigma[i,i])-
-      (E$Tau[[i]]-E$mu[i])/sqrt(E$Sigma[i,i]))>tol,logical(1)))
+    any(marginal_thresholds_differ)
   checked<-c(
     same_covariates=same,
     full_observed_design_rank=qr(cbind(1,D$fc))$rank==ncol(D$fc)+1L,
