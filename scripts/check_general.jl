@@ -234,3 +234,13 @@ let
     @assert b[setdiff(eachindex(a),P.beta)]==a[setdiff(eachindex(a),P.beta)]
     println("Separated logistic objective, exact Hessian, and Newton update passed.")
 end
+
+# Observed sensitivity vs independent differentiable bivariate quadrature.
+let
+    plan,a=fixture()
+    D=G.Data(X,ics,cvec)
+    H=G.sensitivity(a,plan,D;fast=false,fast_gradient=false,fast_estep=false)
+    Href=-ForwardDiff.hessian(x->ad_ll(x,plan,D),a)
+    @assert isapprox(H,Href;atol=2e-3,rtol=2e-3)
+    println("Observed sensitivity agrees with independent AD Hessian.")
+end

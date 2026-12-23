@@ -19,6 +19,8 @@ jobs:
         with:
           r-version: 'release'
           use-public-rspm: true
+      - name: Install R numerical integration dependency
+        run: Rscript -e 'install.packages("mvtnorm", repos="https://cloud.r-project.org")'
       - name: Parse all R source and test files
         run: |
           Rscript -e 'for (f in c(list.files("Rpkg/R", "[.]R$", full.names=TRUE), list.files("scripts", "[.]R$", full.names=TRUE))) { cat(f, "\n"); parse(f) }'

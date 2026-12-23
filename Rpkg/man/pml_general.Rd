@@ -15,7 +15,10 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
         fast_estep = TRUE, inference = TRUE, level = .95,
         max_id_rows = 50000L, factor_covariates = NULL,
         nkeep = 4L, start_maxit = 20L, start_scale = 1,
-        polish = TRUE, nthreads = 1L)
+        polish = TRUE, nthreads = 1L,
+        posterior_method = c("joint", "pairwise"),
+        posterior_maxpts = 25000L, posterior_abseps = 1e-10,
+        posterior_releps = 1e-6)
 }
 \arguments{
 \item{Lambda}{Item by factor loading matrix. The CFA matrix has at most one nonzero or free loading per row.}
@@ -48,6 +51,8 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{start_scale}{Strength of initial membership assignments, not a parameter perturbation scale.}
 \item{polish}{Refine each retained solution by direct observed composite likelihood BFGS.}
 \item{nthreads}{Maximum Julia threads used for independent starts, subject to runtime availability.}
+\item{posterior_method}{Joint observed-response posterior (default), or mean pairwise responsibilities. This does not change estimation.}
+\item{posterior_maxpts, posterior_abseps, posterior_releps}{Numerical integration controls for the joint posterior. Absolute errors and accuracy warnings are returned.}
 \item{seed}{Julia random seed or NULL.}
 \item{verbose}{Print EM diagnostics.}
 \item{fast, fast_gradient, fast_estep}{Independent caches for the objective, gradient and E-step.}
@@ -80,7 +85,7 @@ when convergence, local rank or covariance conditions fail.
 pml_class and pml_model return specifications. pml_fit returns a
 pml_general_fit object containing the natural and internal parameter vectors,
 composite likelihood, robust covariance, Wald tables, reconstructed matrices,
-standardized solution, pairwise posterior summaries, and diagnostics.
+standardized solution, joint and pairwise posterior summaries, and diagnostics.
 }
 \references{
 Varin, C., Reid, N., and Firth, D. (2011). An overview of composite likelihood methods.

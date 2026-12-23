@@ -68,3 +68,23 @@ f<-do.call(pml_fit,opts)
 stopifnot(f$decode$CFA$Tau[[1]][1]==f$decode$EFA$Tau[[1]][1],
           all(diff(f$decode$CFA$Tau[[1]])>0))
 cat("General R interface, BFGS, fixed/equality constraints, residual covariance, sandwich, Wald, and nested comparisons passed.\n")
+
+# Joint posterior on independent ordinal responses: compare to product of
+# independent univariate margins, including missing items.
+L0<-matrix(0,4,1)
+E0<-matrix(c(.4,-.3,.5,-.4),4,1)
+# A single observed pair or more is enough; use fixed independent components
+# with different thresholds and an estimated intercept at its start.
+T0<-list(c(-1,1),c(-1,0,1),c(0),c(-1,1))
+T1<-lapply(T0,function(x)x+.35)
+Y0<-matrix(c(1,2,1,3,2,NA,2,1,3,2,2,2),3,4,byrow=TRUE)
+f0<-pml_fit(Y0,pml_model(list(CFA=pml_class(L0,matrix(1,1,1),diag(4),T0),
+                              EFA=pml_class(L0,matrix(1,1,1),diag(4),T1))),
+            categories=c(3,4,2,3),maxit=0L,inference=FALSE)
+P<-sapply(list(T0,T1),function(T)apply(Y0,1,function(y){
+  ix<-which(!is.na(y))
+  prod(vapply(ix,function(j){b<-c(-Inf,T[[j]],Inf);pnorm(b[y[j]+1])-pnorm(b[y[j]])},numeric(1)))
+}))
+expected<-f0$posterior$prior[,1]*P[,1]/rowSums(f0$posterior$prior*P)
+stopifnot(max(abs(f0$posterior$joint[,1]-expected))<1e-7)
+cat("Joint response posterior and missing response integration passed.\n")

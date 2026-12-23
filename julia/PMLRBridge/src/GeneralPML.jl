@@ -573,7 +573,7 @@ function identification(a,pl,D; maxrows=20000)
         end
         truncated && break
     end
-    complete=complete && !truncated
+    complete=keep==nprofiles && length(rows)==nprofiles*totalcells
     A=reduce(vcat,transpose.(rows))
     s=svdvals(A)
     tol=maximum(size(A))*eps(Float64)*max(1.,maximum(s))*100
@@ -917,6 +917,10 @@ function fit(pl,D,a0;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
     E=evaluate(a,pl,D;gradient=true,individual=inference,posterior=true,fast,fast_gradient,fast_estep)
     d=length(a)
     gr=vec(sum(E.G,dims=2))
+    if !polish && maxit>0 && best.status==0 && maximum(abs,gr)/size(D.X,1)>(gtol===nothing ? Optim.Options().g_abstol : gtol)
+        best=merge(best,(status=4,))
+        report[findfirst(==(best.start),ids),5]=4
+    end
     rank,complete,sv=identification(a,pl,D;maxrows=max_id_rows)
     H=inference && rank==d && best.status==0 && !E.nonsmooth ? sensitivity(a,pl,D;fast,fast_gradient,fast_estep) : fill(NaN,d,d)
     scores=inference ? Matrix(transpose(E.G)) : zeros(0,d)

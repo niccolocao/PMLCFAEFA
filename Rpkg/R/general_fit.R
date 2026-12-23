@@ -6,17 +6,20 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
                     fast=TRUE,fast_gradient=TRUE,fast_estep=TRUE,
                     inference=TRUE,level=.95,max_id_rows=50000L,
                     factor_covariates=NULL,nkeep=4L,start_maxit=20L,start_scale=1,
-                    polish=TRUE,nthreads=1L) {
+                    polish=TRUE,nthreads=1L,
+                    posterior_method=c("joint","pairwise"),posterior_maxpts=25000L,
+                    posterior_abseps=1e-10,posterior_releps=1e-6) {
   call <- match.call()
   missing <- match.arg(missing)
+  posterior_method <- match.arg(posterior_method)
   scalar_num <- function(x) is.numeric(x)&&length(x)==1L&&is.finite(x)&&x>0
   scalar_int <- function(x) scalar_num(x)&&x==floor(x)&&x<=.Machine$integer.max
   scalar_flag <- function(x) is.logical(x)&&length(x)==1L&&!is.na(x)
   if (!scalar_num(tol) || (!is.null(gtol) && !scalar_num(gtol)) ||
       !(is.numeric(maxit)&&length(maxit)==1L&&is.finite(maxit)&&maxit>=0&&maxit==floor(maxit)&&maxit<=.Machine$integer.max) ||
-      !all(vapply(list(inner_maxit,nstarts,max_id_rows,nkeep,start_maxit,nthreads),scalar_int,logical(1))) ||
+      !all(vapply(list(inner_maxit,nstarts,max_id_rows,nkeep,start_maxit,nthreads,posterior_maxpts),scalar_int,logical(1))) ||
       !all(vapply(list(verbose,fast,fast_gradient,fast_estep,inference,polish),scalar_flag,logical(1))) ||
-      !scalar_num(start_scale)||!scalar_num(level)||level>=1)
+      !scalar_num(posterior_abseps)||!scalar_num(posterior_releps)||!scalar_num(start_scale)||!scalar_num(level)||level>=1)
     stop("Invalid numerical or logical control arguments.")
   if(maxit==0L&&(inference||nstarts!=1L))stop("For evaluation at the start without estimation, use maxit=0, inference=FALSE and nstarts=1.")
   if (!is.null(seed) && (!is.numeric(seed)||length(seed)!=1L||
@@ -90,6 +93,8 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   prior<-plogis(drop(D$ics%*%natural$beta))
   meanpost<-rowMeans(post,na.rm=TRUE)
   ppost<-cbind(CFA=meanpost,EFA=1-meanpost)
+  joint<-if(posterior_method=="joint") .pml_joint_posterior(D,natural,posterior_maxpts,posterior_abseps,posterior_releps) else NULL
+  if(!is.null(joint)&&any(joint$unreliable))warning('Some joint posterior integrations did not meet the requested accuracy; inspect posterior$integration.',call.=FALSE)
   messages<-c("EM and separated M-step converged","Maximum EM iterations reached",
               "BFGS or feasibility failure","Observed composite likelihood decreased",
               "EM tolerance reached but separated M-step did not converge")
@@ -125,7 +130,10 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
     correlations=corout,decode=natural,standardized=std,
     posterior=list(prior=cbind(CFA=prior,EFA=1-prior),
       pairwise_CFA=post,mean_pairwise=ppost,
-      method="Mean of pair-specific posterior responsibilities; not the joint-response posterior"),
+      joint=if(!is.null(joint))joint$posterior else NULL,
+      probabilities=if(!is.null(joint))joint$posterior else ppost,
+      integration=if(!is.null(joint))joint else NULL,
+      method=if(posterior_method=="joint") "Joint observed-response posterior by numerical normal integration" else "Mean of pair-specific responsibilities; not the joint-response posterior"),
     dims=list(n=n,p=p,q=C$q,K=C$K,categories=D$c,ncov=ncol(D$ics),
               npar=d,npairs=np,n_original=D$n0,nfactor_cov=ncol(D$fc)),
     structure=list(model=model,parameter_table=C$tab,missing=missing,
@@ -230,4 +238,50 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
          B=sweep(B$B,1,sf,"/"),A=sweep(B$A,1,sy,"/"),
          Tau=Map(function(t,s)t/s,B$Tau,sy),Sigma=cov2cor(B$Sigma))
   })
+}
+
+# Full posterior uses the observed subvector for incomplete response patterns.
+# Integrals are evaluated only after optimization, never in the EM iterations.
+.pml_joint_posterior <- function(D,M,maxpts,abseps,releps) {
+  n<-nrow(D$X)
+  eta<-drop(D$ics%*%M$beta)
+  prob<-err<-matrix(NA_real_,n,2L,dimnames=list(rownames(D$X),c("CFA","EFA")))
+  msg<-matrix("",n,2L,dimnames=dimnames(prob))
+  alg<-mvtnorm::GenzBretz(maxpts=maxpts,abseps=abseps,releps=releps)
+  for(i in seq_len(n)) {
+    ix<-which(!is.na(D$X[i,]))
+    if(!length(ix)){prob[i,]<-1;err[i,]<-0;next}
+    for(g in seq_len(2L)) {
+      B<-M[[c("CFA","EFA")[g]]]
+      lo<-hi<-numeric(length(ix))
+      for(h in seq_along(ix)) {
+        j<-ix[h];y<-D$X[i,j];tt<-B$Tau[[j]]
+        lo[h]<-if(y==1L)-Inf else tt[y-1L]
+        hi[h]<-if(y==D$c[j])Inf else tt[y]
+      }
+      mu<-B$conditional_mu[i,ix]
+      S<-B$Sigma[ix,ix,drop=FALSE]
+      if(length(ix)==1L) {
+        a<-(lo-mu)/sqrt(S[1,1]);b<-(hi-mu)/sqrt(S[1,1])
+        prob[i,g]<-if(a>0) pnorm(a,lower.tail=FALSE)-pnorm(b,lower.tail=FALSE) else pnorm(b)-pnorm(a)
+        err[i,g]<-0
+      } else {
+        v<-tryCatch(mvtnorm::pmvnorm(lower=lo,upper=hi,mean=mu,sigma=S,
+             algorithm=alg,keepAttr=TRUE,seed=123L),error=function(e)e)
+        if(inherits(v,"error")){msg[i,g]<-conditionMessage(v);next}
+        prob[i,g]<-as.numeric(v)
+        er<-attr(v,"error");err[i,g]<-if(length(er))er else NA_real_
+        ms<-attr(v,"msg");msg[i,g]<-if(length(ms))paste(ms,collapse="; ") else ""
+      }
+    }
+  }
+  lp<-log(prob[,1L])+plogis(eta,log.p=TRUE)
+  lq<-log(prob[,2L])+plogis(eta,lower.tail=FALSE,log.p=TRUE)
+  cfa<-plogis(lp-lq)
+  cfa[!is.finite(cfa)]<-NA_real_
+  out<-cbind(CFA=cfa,EFA=1-cfa);rownames(out)<-rownames(D$X)
+  unreliable<-!is.finite(prob)|prob<=0|!is.finite(err)|err>pmax(abseps,releps*prob)
+  unreliable[is.na(unreliable)]<-TRUE
+  list(posterior=out,probability=prob,absolute_error=err,message=msg,
+       unreliable=apply(unreliable,1L,any),maxpts=maxpts,abseps=abseps,releps=releps)
 }

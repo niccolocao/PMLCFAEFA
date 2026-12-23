@@ -64,16 +64,19 @@ simulate_latent_covariates <- function(n=2000L,seed=123L,
 
 run_latent_covariates <- function(n=2000L,seed=123L,scenario="strong",
                                   oracle_start=FALSE,nstarts=1L,maxit=1000L,
-                                  inference=TRUE,verbose=TRUE,max_id_rows=12000L) {
+                                  inference=TRUE,verbose=TRUE,max_id_rows=12000L,
+                                  nkeep=4L,start_maxit=20L,start_scale=1,polish=TRUE,nthreads=1L,
+                                  posterior_method="joint") {
   dat<-simulate_latent_covariates(n,seed,scenario)
   args<-list(X=dat$X,ics=dat$ics,factor_covariates=dat$x,categories=rep(4L,ncol(dat$X)),
-             tol=1e-9,seed=seed,max_id_rows=max_id_rows)
+             tol=1e-9,seed=seed,max_id_rows=max_id_rows,posterior_method=posterior_method)
   # This is an evaluation at the true parameter vector, not an estimated fit.
   oracle<-do.call(PMLCFAEFA::pml_fit,c(args,list(model=dat$oracle_model,
       maxit=0L,nstarts=1L,inference=FALSE,verbose=FALSE)))
   fit<-do.call(PMLCFAEFA::pml_fit,c(args,list(
       model=if(oracle_start)dat$oracle_model else dat$model,
-      nstarts=nstarts,maxit=maxit,inference=inference,verbose=verbose)))
+      nstarts=nstarts,maxit=maxit,inference=inference,verbose=verbose,
+      nkeep=nkeep,start_maxit=start_maxit,start_scale=start_scale,polish=polish,nthreads=nthreads)))
   tab<-fit$structure$parameter_table
   i<-which(tab$report&!tab$fixed)
   i<-i[!duplicated(tab$id[i])]
@@ -85,8 +88,8 @@ run_latent_covariates <- function(n=2000L,seed=123L,scenario="strong",
       error=W$est-true,ci_low=W$ci_low,ci_high=W$ci_high,
       covered=W$ci_low<=true&W$ci_high>=true)
   classification<-rbind(
-    oracle=.latent_class_metrics(oracle$posterior$mean_pairwise[,"EFA"],dat$z),
-    estimated=.latent_class_metrics(fit$posterior$mean_pairwise[,"EFA"],dat$z))
+    oracle=.latent_class_metrics(oracle$posterior$probabilities[,"EFA"],dat$z),
+    estimated=.latent_class_metrics(fit$posterior$probabilities[,"EFA"],dat$z))
   diag<-list(true=oracle$diagnostics$theorem_conditions,
              estimated=fit$diagnostics$theorem_conditions,
              true_rank=oracle$diagnostics$identification,
@@ -110,10 +113,10 @@ plot_latent_covariates <- function(result){
   z<-factor(d$z,levels=c(1,0),labels=c("CFA","EFA"))
   old<-par(no.readonly=TRUE);on.exit(par(old))
   par(mfrow=c(2,2))
-  boxplot(oracle$posterior$mean_pairwise[,"EFA"]~z,ylim=c(0,1),
+  boxplot(oracle$posterior$probabilities[,"EFA"]~z,ylim=c(0,1),
           col=c("steelblue","tomato"),main="Oracle classification",ylab="EFA probability")
   abline(h=.5,lty=2)
-  boxplot(fit$posterior$mean_pairwise[,"EFA"]~z,ylim=c(0,1),
+  boxplot(fit$posterior$probabilities[,"EFA"]~z,ylim=c(0,1),
           col=c("steelblue","tomato"),main="Estimated classification",ylab="EFA probability")
   abline(h=.5,lty=2)
   plot(d$pi,fit$posterior$prior[,"CFA"],xlim=c(0,1),ylim=c(0,1),
