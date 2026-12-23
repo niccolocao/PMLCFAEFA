@@ -690,39 +690,106 @@ function one_em(a0,pl,D;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
     (;a,status,trace,inner,ll=E.ll)
 end
 
+function polish_em(R,pl,D;inner_maxit,gtol,fast,fast_gradient,fast_estep)
+    function fg!(F,G,x)
+        try
+            E=evaluate(x,pl,D;gradient=G!==nothing,fast,fast_gradient,fast_estep)
+            if !isfinite(E.ll) || (G!==nothing && !all(isfinite,E.G))
+                G!==nothing && fill!(G,0.)
+                return Inf
+            end
+            G!==nothing && (G .= -vec(E.G))
+            return F===nothing ? nothing : -E.ll
+        catch err
+            if err isa DomainError || err isa PosDefException || err isa OverflowError
+                G!==nothing && fill!(G,0.)
+                return Inf
+            end
+            rethrow()
+        end
+    end
+    isempty(R.a) && return merge(R,(polish_status=0,))
+    opt=try
+        optimize(Optim.NLSolversBase.only_fg!(fg!),R.a,BFGS(),bfgs_options(inner_maxit;gtol))
+    catch err
+        if err isa DomainError || err isa PosDefException || err isa AssertionError || occursin("LineSearch",string(typeof(err)))
+            return merge(R,(status=2,polish_status=2,))
+        end
+        rethrow()
+    end
+    a=copy(Optim.minimizer(opt))
+    ll=-fg!(true,nothing,a)
+    if !isfinite(ll) || ll<R.ll
+        return merge(R,(status=2,polish_status=2,))
+    end
+    status=Optim.converged(opt) ? 0 : 4
+    merge(R,(a=a,ll=ll,status=status,polish_status=status))
+end
+
 function fit(pl,D,a0;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
              nstarts=1,seed=-1,fast=true,fast_gradient=true,fast_estep=true,
-             verbose=false,inference=true,max_id_rows=20000)
+             verbose=false,inference=true,max_id_rows=20000,
+             nkeep=4,start_maxit=20,start_scale=1.,polish=false,nthreads=1)
     rng=seed<0 ? Random.default_rng() : MersenneTwister(seed)
     t0=time()
     # Validate the user-supplied initial vector before attempting perturbations.
     natural_model(decode(a0,pl),pl)
-    best=nothing
-    attempted=0
+    starts=Vector{Vector{Float64}}()
+    ids=Int[]
     for s in 1:nstarts
         a=copy(a0)
         if s>1
             feasible=false
-            for scale in (0.25,0.1,0.03,0.01)
-                a=a0+scale*randn(rng,length(a0))
+            z=randn(rng,length(a0))
+            for scale in start_scale .* (1.,0.5,0.25,0.1,0.03,0.01)
+                a=a0+scale*z
                 try
                     natural_model(decode(a,pl),pl)
                     feasible=true
                     break
                 catch err
-                    err isa DomainError || rethrow()
+                    (err isa DomainError || err isa PosDefException || err isa OverflowError) || rethrow()
                 end
             end
             feasible || continue
         end
-        attempted+=1
-        R=one_em(a,pl,D;tol,maxit,inner_maxit,gtol,fast,fast_gradient,fast_estep,verbose)
-        if best===nothing || (R.status==0 && best.status!=0) ||
-             ((R.status==0)==(best.status==0) && R.ll>best.ll)
-            best=merge(R,(start=s,))
-        end
+        push!(starts,a);push!(ids,s)
     end
-    best===nothing && error("No admissible starting point")
+    attempted=length(starts)
+    function batch(f,indices)
+        out=Vector{Any}(undef,length(indices))
+        if nthreads>1 && Threads.nthreads()>1
+            for block in Iterators.partition(eachindex(indices),min(nthreads,Threads.nthreads()))
+                @sync for i in block
+                    Threads.@spawn out[i]=f(indices[i])
+                end
+            end
+        else
+            for i in eachindex(indices)
+                out[i]=f(indices[i])
+            end
+        end
+        out
+    end
+    prelim=batch(collect(eachindex(starts))) do i
+        one_em(starts[i],pl,D;tol,maxit=nstarts==1 ? 0 : min(start_maxit,maxit),
+               inner_maxit,gtol,fast,fast_gradient,fast_estep,verbose=false)
+    end
+    selected=sortperm([x.ll for x in prelim];rev=true)[1:min(nkeep,attempted)]
+    finals=batch(selected) do i
+        P=prelim[i]
+        R=one_em(P.a,pl,D;tol,maxit,inner_maxit,gtol,fast,fast_gradient,fast_estep,verbose=verbose && nthreads==1)
+        R=merge(R,(trace=vcat(P.trace,R.trace[2:end]),inner=vcat(P.inner,R.inner),start=ids[i],polish_status=-1))
+        polish && maxit>0 ? polish_em(R,pl,D;inner_maxit,gtol,fast,fast_gradient,fast_estep) : R
+    end
+    best=finals[argmax([x.ll for x in finals])]
+    report=fill(NaN,attempted,7)
+    for i in eachindex(starts)
+        report[i,1:3]=[ids[i],prelim[i].trace[1],prelim[i].ll]
+    end
+    for (i,R) in zip(selected,finals)
+        report[i,4:7]=[R.ll,R.status,R.polish_status,length(R.trace)-1]
+    end
     tfit=time()-t0
     a=best.a
     t1=time()
@@ -733,7 +800,7 @@ function fit(pl,D,a0;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
     H=inference && rank==d && best.status==0 && !E.nonsmooth ? sensitivity(a,pl,D;fast,fast_gradient,fast_estep) : fill(NaN,d,d)
     scores=inference ? Matrix(transpose(E.G)) : zeros(0,d)
     (;best,a,b=E.b,J=E.J,gradient=gr,post=E.post,H,scores,rank,complete,sv,
-       attempted,tfit,tinfer=time()-t1,nonsmooth=E.nonsmooth)
+       attempted,tfit,tinfer=time()-t1,nonsmooth=E.nonsmooth,report)
 end
 
 # Numeric transport keeps the compiled interface independent of R objects.
@@ -767,23 +834,26 @@ function read_request(v)
     pred=[ints(only(ints(1))) for _ in 1:d]
     cholmode=Bool.(ints(4))
     a=take(d)
+    extended=pos[]<=length(v)
+    extra=extended ? take(5) : [4.,20.,1.,0.,1.]
     pos[]==length(v)+1 || error("Trailing general model request data")
+    nkeep,start_maxit,start_scale,polish,nthreads=Int(extra[1]),Int(extra[2]),extra[3],Bool(extra[4]),Int(extra[5])
     pl=Plan(p,c,q,K,ncov,ids,fixed,kinds,order,lo,hi,pred,cholmode,nf)
     D=Data(X,ics,c,fc)
     (;pl,D,a,magic,tol,gtol,maxit,inner_maxit=inner,nstarts,seed,fast,fast_gradient=fg,
-       fast_estep=fe,verbose,inference,max_id_rows)
+       fast_estep=fe,verbose,inference,max_id_rows,extended,nkeep,start_maxit,start_scale,polish,nthreads)
 end
 
 function run(v)
     R=read_request(v)
     F=fit(R.pl,R.D,R.a;tol=R.tol,gtol=R.gtol,maxit=R.maxit,inner_maxit=R.inner_maxit,
         nstarts=R.nstarts,seed=R.seed,fast=R.fast,fast_gradient=R.fast_gradient,
-        fast_estep=R.fast_estep,verbose=R.verbose,inference=R.inference,max_id_rows=R.max_id_rows)
+        fast_estep=R.fast_estep,verbose=R.verbose,inference=R.inference,max_id_rows=R.max_id_rows,nkeep=R.nkeep,start_maxit=R.start_maxit,start_scale=R.start_scale,polish=R.polish,nthreads=R.nthreads)
     B=F.best
     h=[Float64(R.magic),B.status,B.ll,length(B.trace)-1,B.start,F.attempted,F.rank,
        F.complete,length(B.trace),length(B.inner),length(F.sv),size(F.scores,1),
        size(F.post,2),F.tfit,F.tinfer,F.nonsmooth]
     vcat(h,F.a,F.b,F.gradient,vec(F.J),vec(F.H),vec(F.scores),vec(F.post),
-        B.trace,B.inner,F.sv)
+        B.trace,B.inner,F.sv,R.extended ? vec(F.report) : Float64[])
 end
 end

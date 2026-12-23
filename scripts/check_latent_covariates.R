@@ -27,3 +27,19 @@ stopifnot(is.finite(fit$loglik),fit$loglik>=truth$loglik-1e-7,
           all(fit$wald_all$est[fit$wald_all$parameter_type=="positive"]>0),
           all(is.finite(fit$gradient)))
 cat("Factor regression transport, parameter recovery at truth, theorem diagnostics and EM updates passed.\n")
+
+args$nstarts<-3L
+args$nkeep<-2L
+args$start_maxit<-1L
+args$start_scale<-.1
+args$inner_maxit<-20L
+args$polish<-TRUE
+args$seed<-123L
+hybrid<-do.call(pml_fit,c(args,list(model=dat$oracle_model)))
+tab<-hybrid$profile$starts
+stopifnot(nrow(tab)==3L,sum(is.finite(tab$final_loglik))==2L,
+          all(tab$preliminary_loglik>=tab$initial_loglik-1e-8),
+          all(tab$final_loglik[is.finite(tab$final_loglik)]>=tab$preliminary_loglik[is.finite(tab$final_loglik)]-1e-8),
+          abs(hybrid$loglik-max(tab$final_loglik,na.rm=TRUE))<1e-8,
+          hybrid$loglik>=tail(hybrid$profile$loglik,1L)-1e-8)
+cat("Selective multistart and observed likelihood polishing checks passed.\n")

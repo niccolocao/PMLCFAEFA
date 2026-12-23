@@ -5,7 +5,8 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
                     nstarts=1L,start=NULL,seed=NULL,verbose=FALSE,
                     fast=TRUE,fast_gradient=TRUE,fast_estep=TRUE,
                     inference=TRUE,level=.95,max_id_rows=50000L,
-                    factor_covariates=NULL) {
+                    factor_covariates=NULL,nkeep=4L,start_maxit=20L,start_scale=1,
+                    polish=FALSE,nthreads=1L) {
   call <- match.call()
   missing <- match.arg(missing)
   scalar_num <- function(x) is.numeric(x)&&length(x)==1L&&is.finite(x)&&x>0
@@ -13,9 +14,9 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   scalar_flag <- function(x) is.logical(x)&&length(x)==1L&&!is.na(x)
   if (!scalar_num(tol) || (!is.null(gtol) && !scalar_num(gtol)) ||
       !(is.numeric(maxit)&&length(maxit)==1L&&is.finite(maxit)&&maxit>=0&&maxit==floor(maxit)&&maxit<=.Machine$integer.max) ||
-      !all(vapply(list(inner_maxit,nstarts,max_id_rows),scalar_int,logical(1))) ||
-      !all(vapply(list(verbose,fast,fast_gradient,fast_estep,inference),scalar_flag,logical(1))) ||
-      !scalar_num(level)||level>=1)
+      !all(vapply(list(inner_maxit,nstarts,max_id_rows,nkeep,start_maxit,nthreads),scalar_int,logical(1))) ||
+      !all(vapply(list(verbose,fast,fast_gradient,fast_estep,inference,polish),scalar_flag,logical(1))) ||
+      !scalar_num(start_scale)||!scalar_num(level)||level>=1)
     stop("Invalid numerical or logical control arguments.")
   if(maxit==0L&&(inference||nstarts!=1L))stop("For evaluation at the start without estimation, use maxit=0, inference=FALSE and nstarts=1.")
   if (!is.null(seed) && (!is.numeric(seed)||length(seed)!=1L||
@@ -41,7 +42,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
     maxit,inner_maxit,nstarts,if(is.null(seed)) -1 else seed,ncol(D$fc),
     tol,if(is.null(gtol)) -1 else gtol,fast,fast_gradient,fast_estep,verbose,inference,max_id_rows,
     D$c,as.vector(X0),as.vector(D$ics),as.vector(D$fc),C$ids,C$fixed,C$kinds,C$lo,C$hi,
-    length(C$order),C$order,pred,C$cholmode,C$a))
+    length(C$order),C$order,pred,C$cholmode,C$a,nkeep,start_maxit,start_scale,polish,nthreads))
   .pmlr_initialize()
   raw <- .Call(C_pmlr_general,request)
   pos <- 1L
@@ -66,6 +67,8 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   S<-matrix(take(nr*d),nr,d,dimnames=list(NULL,C$names_opt))
   post<-matrix(take(n*np),n,np)
   trace<-take(nt);inner<-as.logical(take(ni));sv<-take(nsv)
+  starts<-as.data.frame(matrix(take(attempted*7L),attempted,7L))
+  names(starts)<-c('start','initial_loglik','preliminary_loglik','final_loglik','status','polish_status','iterations')
   if(pos!=length(raw)+1L||np!=ncol(D$pairs)) stop("Compiled result dimensions disagree.")
   natural<- .pml_decode_output(b,C,D)
   r<-which(C$tab$report);par<-b[r];Jr<-J[r,,drop=FALSE]
@@ -88,7 +91,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   messages<-c("EM and BFGS converged","Maximum EM iterations reached",
               "BFGS or feasibility failure","Observed composite likelihood decreased",
               "EM tolerance reached but inner BFGS did not converge")
-  message<-if(maxit==0L) "Evaluation at starting parameters (no estimation)" else if(conv%in%0:4) messages[conv+1L] else "Unknown convergence code"
+  message<-if(polish && maxit>0L) {if(conv==0L) "Direct BFGS converged" else "Direct BFGS did not converge"} else if(maxit==0L) "Evaluation at starting parameters (no estimation)" else if(conv%in%0:4) messages[conv+1L] else "Unknown convergence code"
   eig <- lapply(natural[c("CFA","EFA")],function(M) list(
       Phi=eigen(M$Phi,symmetric=TRUE,only.values=TRUE)$values,
       Psi=eigen(M$Psi,symmetric=TRUE,only.values=TRUE)$values,
@@ -129,7 +132,9 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
     timing=list(fit=header[14],inference=header[15],total=proc.time()[["elapsed"]]-tm),
     profile=list(loglik=trace,relative_change=abs(diff(trace))/pmax(1,abs(head(trace,-1L))),
                  iterations=nit,best_start=best_start,
-                 attempted_starts=attempted,inner_convergence=inner),
+                 attempted_starts=attempted,inner_convergence=inner,starts=starts,
+                 best_replicated=sum(is.finite(starts$final_loglik)&abs(starts$final_loglik-ll)<=1e-4)>1L,
+                 polish=polish),
     diagnostics=diagnostics,
     .internal=list(compiler=C,data=D,natural=b,jacobian=J,level=level)),
     class="pml_general_fit")
