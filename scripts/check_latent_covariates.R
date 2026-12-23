@@ -21,6 +21,7 @@ bad<-args;bad$factor_covariates<-cbind(1,dat$x)
 stopifnot(inherits(try(do.call(pml_fit,c(bad,list(model=dat$oracle_model))),silent=TRUE),"try-error"))
 # Actual EM updates with all coefficients free, independent of true-start evaluation.
 args$maxit<-2L
+args$polish<-FALSE
 fit<-do.call(pml_fit,c(args,list(model=dat$oracle_model)))
 stopifnot(is.finite(fit$loglik),fit$loglik>=truth$loglik-1e-7,
           all(diff(fit$profile$loglik)>=-1e-10),

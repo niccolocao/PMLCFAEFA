@@ -232,7 +232,7 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
   a <- target
   positive_ids<-kinds%in%c(1L,3L)
   if(any(target[positive_ids]<=0))stop("Positive parameters require strictly positive starting values.")
-  a[positive_ids] <- log(target[positive_ids])
+  a[kinds==1L] <- log(target[kinds==1L])
   for (h in seq_along(covariance)) {
     ix <- covariance[[h]]$idx
     m <- nrow(ix)

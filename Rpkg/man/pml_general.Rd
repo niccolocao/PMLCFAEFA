@@ -13,7 +13,9 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
         gtol = NULL, nstarts = 1L, start = NULL, seed = NULL,
         verbose = FALSE, fast = TRUE, fast_gradient = TRUE,
         fast_estep = TRUE, inference = TRUE, level = .95,
-        max_id_rows = 50000L, factor_covariates = NULL)
+        max_id_rows = 50000L, factor_covariates = NULL,
+        nkeep = 4L, start_maxit = 20L, start_scale = 1,
+        polish = TRUE, nthreads = 1L)
 }
 \arguments{
 \item{Lambda}{Item by factor loading matrix. The CFA matrix has at most one nonzero or free loading per row.}
@@ -23,7 +25,7 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{kappa}{Factor means; default zero.}
 \item{nu}{Item intercepts; default zero.}
 \item{B}{Factor by covariate regression matrix, with NA for free entries and finite values for fixed entries. NULL fixes all factor regressions to zero.}
-\item{positive}{Optional logical matrix matching Lambda. TRUE imposes a strictly positive loading using an exponential chart.}
+\item{positive}{Optional logical matrix matching Lambda. TRUE imposes a strictly positive loading using its natural coordinate and strict feasibility checks.}
 \item{factor_covariates}{Numeric design for the factor means, with one row per subject. Exclude the intercept and constant columns. Its columns match B. NULL specifies no factor regressions.}
 \item{labels}{Named list of matching character matrices or vectors. The same label imposes equality, also across classes.}
 \item{start}{For pml_class, a list of natural-scale starting matrices/vectors. For pml_fit, an optional numeric vector on the internal optimization scale.}
@@ -40,7 +42,12 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{maxit}{Maximum number of EM iterations. Zero evaluates the supplied starting point, without estimation; require inference = FALSE and nstarts = 1.}
 \item{inner_maxit}{Maximum BFGS iterations per M-step.}
 \item{gtol}{Optional BFGS absolute gradient tolerance override; NULL uses the Optim default. All other BFGS tolerances use Optim defaults.}
-\item{nstarts}{Number of starting points.}
+\item{nstarts}{Number of starting points, including the supplied initial point.}
+\item{nkeep}{Number of preliminary solutions retained.}
+\item{start_maxit}{Maximum preliminary EM iterations.}
+\item{start_scale}{Strength of initial membership assignments, not a parameter perturbation scale.}
+\item{polish}{Refine each retained solution by direct observed composite likelihood BFGS.}
+\item{nthreads}{Maximum Julia threads used for independent starts, subject to runtime availability.}
 \item{seed}{Julia random seed or NULL.}
 \item{verbose}{Print EM diagnostics.}
 \item{fast, fast_gradient, fast_estep}{Independent caches for the objective, gradient and E-step.}
@@ -62,11 +69,11 @@ identification. Weak or failed sufficient-condition checks do not imply
 nonidentification. Probability/gradient cache keys include factor covariate
 profiles; unique continuous profiles are not cached.
 
-Finite matrix entries are fixed; NA entries are free. Positive variances and
-positive loadings and ordered thresholds use exponential charts. Fully free covariance correlations
+Finite matrix entries are fixed; NA entries are free. Positive variances and ordered thresholds use exponential charts.
+Positive loadings use natural coordinates with strict positivity checks. Fully free covariance correlations
 use a normalized Cholesky chart. Other covariance patterns are preserved
 exactly using natural covariance entries with positive-definiteness checks.
-The BFGS optimizer uses no box or time limits. Regular inference is unavailable
+The mixing M-step uses Newton--Raphson with an exact Hessian (or an analytic intercept update); measurement parameters are optimized by BFGS. The final direct BFGS checks the observed score per subject. Mixing and measurement cannot share free equality labels. Initial memberships use random or data-dependent partitions, followed by a weighted M-step. BFGS objectives are divided by sample size; no time limits are imposed. Regular inference is unavailable
 when convergence, local rank or covariance conditions fail.
 }
 \value{

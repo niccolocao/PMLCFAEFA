@@ -6,7 +6,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
                     fast=TRUE,fast_gradient=TRUE,fast_estep=TRUE,
                     inference=TRUE,level=.95,max_id_rows=50000L,
                     factor_covariates=NULL,nkeep=4L,start_maxit=20L,start_scale=1,
-                    polish=FALSE,nthreads=1L) {
+                    polish=TRUE,nthreads=1L) {
   call <- match.call()
   missing <- match.arg(missing)
   scalar_num <- function(x) is.numeric(x)&&length(x)==1L&&is.finite(x)&&x>0
@@ -25,6 +25,8 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   tm <- proc.time()[["elapsed"]]
   D <- .pml_prepare_data(X,ics,categories,missing,factor_covariates)
   C <- .pml_compile(model,D)
+  b_ids<-unique(C$ids[C$ranges$beta]); b_ids<-b_ids[b_ids>0L]
+  if(any(b_ids%in%C$ids[-C$ranges$beta]))stop('Mixing coefficients cannot share free equality labels with measurement parameters.')
   if (!is.null(start)) {
     if (!is.numeric(start)||length(start)!=length(C$a)||any(!is.finite(start)))
       stop("start must be a finite vector on the optimization scale.")
@@ -88,19 +90,20 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   prior<-plogis(drop(D$ics%*%natural$beta))
   meanpost<-rowMeans(post,na.rm=TRUE)
   ppost<-cbind(CFA=meanpost,EFA=1-meanpost)
-  messages<-c("EM and BFGS converged","Maximum EM iterations reached",
+  messages<-c("EM and separated M-step converged","Maximum EM iterations reached",
               "BFGS or feasibility failure","Observed composite likelihood decreased",
-              "EM tolerance reached but inner BFGS did not converge")
+              "EM tolerance reached but separated M-step did not converge")
   message<-if(polish && maxit>0L) {if(conv==0L) "Direct BFGS converged" else "Direct BFGS did not converge"} else if(maxit==0L) "Evaluation at starting parameters (no estimation)" else if(conv%in%0:4) messages[conv+1L] else "Unknown convergence code"
   eig <- lapply(natural[c("CFA","EFA")],function(M) list(
       Phi=eigen(M$Phi,symmetric=TRUE,only.values=TRUE)$values,
       Psi=eigen(M$Psi,symmetric=TRUE,only.values=TRUE)$values,
       Sigma=eigen(M$Sigma,symmetric=TRUE,only.values=TRUE)$values))
   diagnostics<-list(converged=conv==0L,inner_convergence=inner,
-    final_gradient_norm=max(abs(grad)),identification=list(rank=rank,
+    final_gradient_norm=max(abs(grad)),gradient_norm_per_subject=max(abs(grad))/n,
+    identification=list(rank=rank,
       nfree=d,full_rank=rank==d,complete=id_complete,singular_values=sv,
       interpretation=if(rank==d) "Full rank at fitted parameters" else
-        if(id_complete) "Rank deficient at fitted parameters" else "Rank not established (truncated check)"),
+        if(id_complete) "Numerical rank deficient on observed covariate profiles; not proof of structural nonidentification" else "Rank not established on sampled profiles; increase max_id_rows"),
     hessian_condition=info$condition,covariance_eigenvalues=eig,
     theorem_conditions=.pml_theorem_conditions(natural,C,D),
     nonsmooth_threshold_chart=as.logical(header[16]),
@@ -126,15 +129,15 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
     dims=list(n=n,p=p,q=C$q,K=C$K,categories=D$c,ncov=ncol(D$ics),
               npar=d,npairs=np,n_original=D$n0,nfactor_cov=ncol(D$fc)),
     structure=list(model=model,parameter_table=C$tab,missing=missing,
-      used_rows=D$keep,pairs=D$pairs,optimizer="BFGS",
+      used_rows=D$keep,pairs=D$pairs,optimizer="Separated Newton-Raphson / BFGS M-step; optional direct BFGS",
       optim_gradient_override=gtol,
       fast=fast,fast_gradient=fast_gradient,fast_estep=fast_estep),
     timing=list(fit=header[14],inference=header[15],total=proc.time()[["elapsed"]]-tm),
     profile=list(loglik=trace,relative_change=abs(diff(trace))/pmax(1,abs(head(trace,-1L))),
                  iterations=nit,best_start=best_start,
                  attempted_starts=attempted,inner_convergence=inner,starts=starts,
-                 best_replicated=sum(is.finite(starts$final_loglik)&abs(starts$final_loglik-ll)<=1e-4)>1L,
-                 polish=polish),
+                 best_replicated=sum(is.finite(starts$final_loglik)&abs(starts$final_loglik-ll)/max(1,abs(ll))<=tol)>1L,
+                 polish=polish,polish_status=starts$polish_status[match(best_start,starts$start)]),
     diagnostics=diagnostics,
     .internal=list(compiler=C,data=D,natural=b,jacobian=J,level=level)),
     class="pml_general_fit")

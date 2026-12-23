@@ -89,7 +89,10 @@ function decode(a,pl::Plan)
     for k in 1:d
         if pl.kinds[k]==0
             z[k]=a[k]
-        elseif pl.kinds[k] in (1,3)
+        elseif pl.kinds[k]==3
+            z[k]=a[k]
+            isfinite(z[k]) && z[k]>0 || throw(DomainError("Positive loading must be strictly positive"))
+        elseif pl.kinds[k]==1
             z[k]=exp(a[k])
             isfinite(z[k]) && z[k]>0 || throw(DomainError("Invalid positive parameter"))
         end
@@ -136,7 +139,9 @@ function decode_jacobian(a,pl)
     for k in 1:d
         if pl.kinds[k]==0
             z[k]=a[k];Dz[k,k]=1.
-        elseif pl.kinds[k] in (1,3)
+        elseif pl.kinds[k]==3
+            z[k]=a[k];Dz[k,k]=1.
+        elseif pl.kinds[k]==1
             z[k]=exp(a[k]);Dz[k,k]=z[k]
         end
     end
@@ -385,7 +390,7 @@ end
 # Evaluation on the natural scale, preserving per-person weights and accumulation
 # order. The three caches are scoped to one pair and one parameter evaluation.
 function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
-                      fast=true, fast_gradient=true, fast_estep=true, posterior=false)
+                      fast=true, fast_gradient=true, fast_estep=true, posterior=false, measurement_only=false)
     M,beta=natural_model(b,pl)
     n,p=size(D.X)
     nf=pl.nfactor
@@ -440,7 +445,7 @@ function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
                 lls[r]+=log(mass)
             else
                 w=T[r,idx]
-                lls[r]+=w*(log(P1)+lp[r])+(1-w)*(log(P2)+lq[r])
+                lls[r]+=measurement_only ? w*log(P1)+(1-w)*log(P2) : w*(log(P1)+lp[r])+(1-w)*(log(P2)+lq[r])
             end
             posterior && (post[r,idx]=w)
             if gradient
@@ -448,8 +453,10 @@ function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
                 x=nf==0 ? nothing : view(D.fc,r,:)
                 add_terms!(m[1],S[1],t[1],pl,i,j,a,bcat,k,d1,w/P1,mx[1],x)
                 add_terms!(m[2],S[2],t[2],pl,i,j,a,bcat,k,d2,(1-w)/P2,mx[2],x)
-                for z in eachindex(beta)
-                    B[z,k]+=(w-π[r])*D.ics[r,z]
+                if !measurement_only
+                    for z in eachindex(beta)
+                        B[z,k]+=(w-π[r])*D.ics[r,z]
+                    end
                 end
             end
         end
@@ -465,9 +472,9 @@ function natural_eval(b,pl,D; T=nothing, gradient=false, individual=false,
 end
 
 function evaluate(a,pl,D; T=nothing, gradient=false, individual=false,
-                  fast=true,fast_gradient=true,fast_estep=true,posterior=false)
+                  fast=true,fast_gradient=true,fast_estep=true,posterior=false,measurement_only=false)
     b,J,nonsmooth=gradient ? decode_jacobian(a,pl) : (decode(a,pl),zeros(0,0),false)
-    E=natural_eval(b,pl,D;T,gradient,individual,fast,fast_gradient,fast_estep,posterior)
+    E=natural_eval(b,pl,D;T,gradient,individual,fast,fast_gradient,fast_estep,posterior,measurement_only)
     G=gradient ? transpose(J)*E.G : zeros(length(a),0)
     (;ll=E.ll,G,post=E.post,lls=E.lls,b,J,nonsmooth)
 end
@@ -630,76 +637,102 @@ end
 
 relative_ll_change(old,new)=abs(new-old)/max(1.0,abs(old))
 
-function one_em(a0,pl,D;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
-                fast=true,fast_gradient=true,fast_estep=true,verbose=false)
-    a=copy(a0)
-    E=evaluate(a,pl,D;posterior=true,fast_estep)
-    trace=[E.ll]; inner=Float64[]; status=1
-    for it in 1:maxit
-        T=E.post
-        function fg!(F,G,x)
-            try
-                Q=evaluate(x,pl,D;T,gradient=G!==nothing,fast,fast_gradient,fast_estep)
-                if !isfinite(Q.ll) || (G!==nothing && !all(isfinite,Q.G))
-                    G!==nothing && fill!(G,0.)
-                    return Inf
-                end
-                G!==nothing && (G .= -vec(Q.G))
-                return F===nothing ? nothing : -Q.ll
-            catch err
-                if err isa DomainError || err isa PosDefException || err isa OverflowError
-                    G!==nothing && fill!(G,0.)
-                    return Inf
-                end
-                rethrow()
-            end
-        end
-        opt=try
-            optimize(Optim.NLSolversBase.only_fg!(fg!),a,BFGS(),
-                bfgs_options(inner_maxit;gtol))
-        catch err
-            if err isa DomainError || err isa PosDefException || err isa AssertionError || occursin("LineSearch",string(typeof(err)))
-                status=2
-                break
-            end
-            rethrow()
-        end
-        cand=Optim.minimizer(opt)
-        next=try
-            evaluate(cand,pl,D;posterior=true,fast_estep)
-        catch err
-            err isa DomainError || rethrow()
-            status=2
-            break
-        end
-        δ=next.ll-E.ll
-        dev=relative_ll_change(E.ll,next.ll)
-        push!(inner,Optim.converged(opt) ? 1. : 0.)
-        if !isfinite(δ) || δ < -1e-10
-            status=3
-            break
-        end
-        a=copy(cand); E=next; push!(trace,E.ll)
-        verbose && println("EM iter=",it," logCL=",E.ll," delta=",δ," relative_change=",dev,
-                           " BFGS converged=",Optim.converged(opt))
-        if dev<=tol
-            status=Optim.converged(opt) ? 0 : 4
-            break
-        end
-    end
-    (;a,status,trace,inner,ll=E.ll)
+# The two M-step blocks are independent unless a user ties a mixing
+# coefficient to a measurement parameter. Such ties are rejected explicitly.
+function parameter_blocks(pl)
+    beta=sort(unique(filter(>(0),pl.ids[pl.beta])))
+    other=sort(unique(filter(>(0),pl.ids[1:first(pl.beta)-1])))
+    isempty(intersect(beta,other)) || throw(ArgumentError("Mixing coefficients cannot share free equality labels with measurement parameters"))
+    beta,other
 end
 
-function polish_em(R,pl,D;inner_maxit,gtol,fast,fast_gradient,fast_estep)
+function mixing_problem(pl,D,T)
+    beta,_=parameter_blocks(pl)
+    n=size(D.X,1)
+    count=zeros(n);total=zeros(n)
+    for (j,P) in enumerate(D.pairs), i in P.rows
+        count[i]+=1
+        total[i]+=T[i,j]
+    end
+    Z=zeros(n,length(beta));offset=zeros(n)
+    for (j,slot) in enumerate(pl.beta)
+        id=pl.ids[slot]
+        if id==0
+            offset .+= D.ics[:,j].*pl.fixed[slot]
+        else
+            k=findfirst(==(id),beta)
+            Z[:,k].+=D.ics[:,j]
+        end
+    end
+    (;beta,Z,offset,count,total)
+end
+
+function mixing_eval(b,P)
+    eta=P.offset+P.Z*b
+    prob=logistic.(eta)
+    ll=sum(P.total.*logpi.(eta)+(P.count-P.total).*logpi.(-eta))
+    grad=transpose(P.Z)*(P.total-P.count.*prob)
+    weights=P.count.*prob.*logistic.(-eta)
+    H=transpose(P.Z)*(P.Z.*weights)
+    (;ll,grad,H)
+end
+
+function mixing_update(a,pl,D,T;inner_maxit,gtol)
+    P=mixing_problem(pl,D,T)
+    isempty(P.beta) && return (copy(a),true)
+    x=copy(a[P.beta]); out=copy(a)
+    total=sum(P.count)
+    atol=gtol===nothing ? Optim.Options().g_abstol : gtol
+    if length(x)==1 && all(==(1.),P.Z[:,1]) && all(iszero,P.offset)
+        w=sum(P.total)/total
+        if 0<w<1
+            out[P.beta]=[log(w)-log1p(-w)]
+            return (out,true)
+        end
+        return (out,false)
+    end
+    for _ in 1:inner_maxit
+        E=mixing_eval(x,P)
+        if all(isfinite,E.grad) && maximum(abs,E.grad)/total<=atol
+            out[P.beta]=x
+            return (out,true)
+        end
+        # Exact negative Hessian, with no ridge or penalty in the objective.
+        C=cholesky(Symmetric(E.H);check=false)
+        if !issuccess(C)
+            out[P.beta]=x
+            return (out,false)
+        end
+        step=C\E.grad
+        ok=false
+        for h in 0:40
+            cand=x+2.0^(-h)*step
+            L=mixing_eval(cand,P).ll
+            if isfinite(L) && L>=E.ll
+                x=cand;ok=true;break
+            end
+        end
+        ok || break
+    end
+    out[P.beta]=x
+    E=mixing_eval(x,P)
+    out,all(isfinite,E.grad)&&maximum(abs,E.grad)/total<=atol
+end
+
+function objective_update(a,idx,pl,D;T=nothing,measurement_only=false,inner_maxit,gtol,fast,fast_gradient,fast_estep)
+    isempty(idx) && return (copy(a),true)
+    # Normalize by sample size, retaining exactly the same maximizer.
+    n=size(D.X,1)
     function fg!(F,G,x)
+        v=copy(a);v[idx]=x
         try
-            E=evaluate(x,pl,D;gradient=G!==nothing,fast,fast_gradient,fast_estep)
+            E=evaluate(v,pl,D;T,gradient=G!==nothing,fast,fast_gradient,fast_estep,measurement_only)
             if !isfinite(E.ll) || (G!==nothing && !all(isfinite,E.G))
                 G!==nothing && fill!(G,0.)
                 return Inf
             end
-            G!==nothing && (G .= -vec(E.G))
-            return F===nothing ? nothing : -E.ll
+            G!==nothing && (G .= -vec(E.G)[idx]./n)
+            return F===nothing ? nothing : -E.ll/n
         catch err
             if err isa DomainError || err isa PosDefException || err isa OverflowError
                 G!==nothing && fill!(G,0.)
@@ -708,54 +741,137 @@ function polish_em(R,pl,D;inner_maxit,gtol,fast,fast_gradient,fast_estep)
             rethrow()
         end
     end
-    isempty(R.a) && return merge(R,(polish_status=0,))
+    atol=gtol===nothing ? Optim.Options().g_abstol : gtol
+    initial=copy(a[idx]);grad=similar(initial)
+    f0=fg!(true,grad,initial)
+    if isfinite(f0)&&maximum(abs,grad)<=atol
+        return (copy(a),true)
+    end
     opt=try
-        optimize(Optim.NLSolversBase.only_fg!(fg!),R.a,BFGS(),bfgs_options(inner_maxit;gtol))
+        optimize(Optim.NLSolversBase.only_fg!(fg!),initial,BFGS(),bfgs_options(inner_maxit;gtol))
     catch err
         if err isa DomainError || err isa PosDefException || err isa AssertionError || occursin("LineSearch",string(typeof(err)))
-            return merge(R,(status=2,polish_status=2,))
+            return (copy(a),false)
         end
         rethrow()
     end
-    a=copy(Optim.minimizer(opt))
-    ll=-fg!(true,nothing,a)
-    if !isfinite(ll) || ll<R.ll
+    x=copy(Optim.minimizer(opt))
+    f=fg!(true,grad,x)
+    if !isfinite(f)||f>f0
+        return (copy(a),false)
+    end
+    out=copy(a);out[idx]=x
+    # Do not mistake function/parameter stagnation for stationarity.
+    out,all(isfinite,grad)&&maximum(abs,grad)<=atol
+end
+
+function mstep(a,pl,D,T;inner_maxit,gtol,fast,fast_gradient,fast_estep)
+    _,measure=parameter_blocks(pl)
+    b,ok1=mixing_update(a,pl,D,T;inner_maxit,gtol)
+    c,ok2=objective_update(b,measure,pl,D;T,measurement_only=true,inner_maxit,gtol,fast,fast_gradient,fast_estep)
+    c,ok1&&ok2
+end
+
+function one_em(a0,pl,D;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
+                fast=true,fast_gradient=true,fast_estep=true,verbose=false)
+    a=copy(a0)
+    E=evaluate(a,pl,D;posterior=true,fast_estep)
+    trace=[E.ll];inner=Float64[];status=1
+    for it in 1:maxit
+        cand,ok=mstep(a,pl,D,E.post;inner_maxit,gtol,fast,fast_gradient,fast_estep)
+        next=try
+            evaluate(cand,pl,D;posterior=true,fast_estep)
+        catch err
+            (err isa DomainError || err isa PosDefException || err isa OverflowError) || rethrow()
+            status=2;break
+        end
+        delta=next.ll-E.ll
+        dev=relative_ll_change(E.ll,next.ll)
+        push!(inner,ok ? 1. : 0.)
+        if !isfinite(delta)||delta < -1e-10
+            status=3;break
+        end
+        a=copy(cand);E=next;push!(trace,E.ll)
+        verbose && println("EM iter=",it," logCL=",E.ll," delta=",delta," relative_change=",dev," M-step converged=",ok)
+        if dev<=tol
+            status=ok ? 0 : 4
+            break
+        end
+    end
+    (;a,status,trace,inner,ll=E.ll)
+end
+
+function polish_em(R,pl,D;inner_maxit,gtol,fast,fast_gradient,fast_estep)
+    a,ok=objective_update(R.a,collect(eachindex(R.a)),pl,D;inner_maxit,gtol,fast,fast_gradient,fast_estep)
+    ll=evaluate(a,pl,D;fast,fast_gradient,fast_estep).ll
+    if !isfinite(ll)||ll<R.ll
         return merge(R,(status=2,polish_status=2,))
     end
-    status=Optim.converged(opt) ? 0 : 4
+    status=ok ? 0 : 4
     merge(R,(a=a,ll=ll,status=status,polish_status=status))
+end
+
+# Partition-based initialization: randomized hard memberships (FlexMix)
+# and data-dependent two-center partitions (inspired by mclust).
+# The exact weighted M-step, not a perturbation of incomparable parameter
+# coordinates, maps the initial memberships to admissible parameters.
+function start_features(D)
+    n,p=size(D.X);Y=zeros(n,p)
+    for j in 1:p
+        obs=findall(>(0),D.X[:,j])
+        isempty(obs)&&continue
+        x=Float64.(D.X[obs,j])
+        mu=sum(x)/length(x)
+        sigma=sqrt(sum(abs2,x.-mu)/length(x))
+        sigma>0 && (Y[obs,j]=(x.-mu)./sigma)
+    end
+    Y
+end
+
+function partition_weights(rng,Y,s,scale)
+    n,p=size(Y)
+    # Keep both orientations because CFA and EFA are structurally asymmetric.
+    if s%3==0 || n<2
+        w=rand(rng,n).<rand(rng,0.2:0.1:0.8)
+    else
+        center1=copy(Y[rand(rng,1:n),:])
+        center2=copy(Y[rand(rng,1:n),:])
+        w=falses(n)
+        for _ in 1:15
+            for i in 1:n
+                w[i]=sum(abs2,view(Y,i,:).-center1)<=sum(abs2,view(Y,i,:).-center2)
+            end
+            if all(w)||!any(w)
+                w=rand(rng,n).<0.5;break
+            end
+            center1=vec(sum(Y[w,:],dims=1))/sum(w)
+            center2=vec(sum(Y[.!w,:],dims=1))/sum(.!w)
+        end
+        rand(rng,Bool)&&(w=.!w)
+    end
+    if n>1&&(all(w)||!any(w))
+        w[1]=true;w[end]=false
+    end
+    e=logistic(-3*scale)
+    # For finite weights even at large scale, keep the initial classes nonempty.
+    e=max(e,sqrt(eps(Float64)))
+    ifelse.(w,1-e,e)
 end
 
 function fit(pl,D,a0;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
              nstarts=1,seed=-1,fast=true,fast_gradient=true,fast_estep=true,
              verbose=false,inference=true,max_id_rows=20000,
-             nkeep=4,start_maxit=20,start_scale=1.,polish=false,nthreads=1)
+             nkeep=4,start_maxit=20,start_scale=1.,polish=true,nthreads=1)
     rng=seed<0 ? Random.default_rng() : MersenneTwister(seed)
     t0=time()
     # Validate the user-supplied initial vector before attempting perturbations.
     natural_model(decode(a0,pl),pl)
-    starts=Vector{Vector{Float64}}()
-    ids=Int[]
-    for s in 1:nstarts
-        a=copy(a0)
-        if s>1
-            feasible=false
-            z=randn(rng,length(a0))
-            for scale in start_scale .* (1.,0.5,0.25,0.1,0.03,0.01)
-                a=a0+scale*z
-                try
-                    natural_model(decode(a,pl),pl)
-                    feasible=true
-                    break
-                catch err
-                    (err isa DomainError || err isa PosDefException || err isa OverflowError) || rethrow()
-                end
-            end
-            feasible || continue
-        end
-        push!(starts,a);push!(ids,s)
-    end
-    attempted=length(starts)
+    parameter_blocks(pl)
+    starts=[copy(a0) for _ in 1:nstarts]
+    ids=collect(1:nstarts)
+    Y=start_features(D)
+    weights=[s==1 ? Float64[] : partition_weights(rng,Y,s,start_scale) for s in ids]
+    attempted=nstarts
     function batch(f,indices)
         out=Vector{Any}(undef,length(indices))
         if nthreads>1 && Threads.nthreads()>1
@@ -772,7 +888,12 @@ function fit(pl,D,a0;tol=1e-9,maxit=1000,inner_maxit=1000,gtol=nothing,
         out
     end
     prelim=batch(collect(eachindex(starts))) do i
-        one_em(starts[i],pl,D;tol,maxit=nstarts==1 ? 0 : min(start_maxit,maxit),
+        initial=starts[i]
+        if i>1
+            T=repeat(weights[i],1,length(D.pairs))
+            initial,_=mstep(initial,pl,D,T;inner_maxit,gtol,fast,fast_gradient,fast_estep)
+        end
+        one_em(initial,pl,D;tol,maxit=nstarts==1 ? 0 : min(start_maxit,maxit),
                inner_maxit,gtol,fast,fast_gradient,fast_estep,verbose=false)
     end
     selected=sortperm([x.ll for x in prelim];rev=true)[1:min(nkeep,attempted)]

@@ -175,8 +175,8 @@ let
     function free(slot,val,kind=0)
         push!(a,val);push!(kinds,kind);ids[slot]=length(a)
     end
-    free(C.L[1],log(b[C.L[1]]),3);free(C.L[2],b[C.L[2]])
-    free(E.L[1],log(b[E.L[1]]),3);free(E.L[5],log(b[E.L[5]]),3)
+    free(C.L[1],b[C.L[1]],3);free(C.L[2],b[C.L[2]])
+    free(E.L[1],b[E.L[1]],3);free(E.L[5],b[E.L[5]],3)
     free(E.L[2],b[E.L[2]]);free(E.Psi[1],log(b[E.Psi[1]]),1)
     for slot in vcat(collect(C.B),collect(E.B),collect(E.kappa),collect(be))
         free(slot,b[slot])
@@ -214,4 +214,23 @@ let
     rank,complete,sv=G.identification(a,pl,D;maxrows=10000)
     @assert rank==length(a)&&complete
     println("Conditional latent mean regression analytic gradient, Q, positive signs, cache and rank passed.")
+end
+
+# Verify split objective and Newton update on missing pairs.
+let
+    plan,a=fixture()
+    D=G.Data(X,ics,cvec)
+    E=G.evaluate(a,plan,D;posterior=true)
+    P=G.mixing_problem(plan,D,E.post)
+    Q=G.evaluate(a,plan,D;T=E.post,gradient=true)
+    Qm=G.evaluate(a,plan,D;T=E.post,gradient=true,measurement_only=true)
+    L=G.mixing_eval(a[P.beta],P)
+    @assert isapprox(Q.ll,Qm.ll+L.ll;atol=1e-10)
+    @assert isapprox(vec(Q.G)[P.beta],L.grad;atol=1e-10)
+    @assert isapprox(L.grad,ForwardDiff.gradient(x->G.mixing_eval(x,P).ll,a[P.beta]);atol=1e-9)
+    @assert isapprox(-L.H,ForwardDiff.jacobian(x->G.mixing_eval(x,P).grad,a[P.beta]);atol=1e-9)
+    b,ok=G.mixing_update(a,plan,D,E.post;inner_maxit=100,gtol=nothing)
+    @assert ok && G.mixing_eval(b[P.beta],P).ll>=L.ll
+    @assert b[setdiff(eachindex(a),P.beta)]==a[setdiff(eachindex(a),P.beta)]
+    println("Separated logistic objective, exact Hessian, and Newton update passed.")
 end
