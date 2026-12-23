@@ -44,7 +44,7 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{tol}{Relative EM observed composite log-likelihood tolerance, defined as the absolute change divided by the maximum of one and the absolute previous value. The final M-step must also converge.}
 \item{maxit}{Maximum number of EM iterations. Zero evaluates the supplied starting point, without estimation; require inference = FALSE and nstarts = 1.}
 \item{inner_maxit}{Maximum BFGS iterations per M-step.}
-\item{gtol}{Optional BFGS absolute gradient tolerance override; NULL uses the Optim default. All other BFGS tolerances use Optim defaults.}
+\item{gtol}{Absolute score tolerance for the sample-size-normalized objective; NULL uses the Optim default. Other Optim tolerances retain their defaults. A failed or nonstationary BFGS run can be retried with backtracking.}
 \item{nstarts}{Number of starting points, including the supplied initial point.}
 \item{nkeep}{Number of preliminary solutions retained.}
 \item{start_maxit}{Maximum preliminary EM iterations.}

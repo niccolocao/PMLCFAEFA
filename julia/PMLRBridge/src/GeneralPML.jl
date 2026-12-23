@@ -693,7 +693,7 @@ function mixing_update(a,pl,D,T;inner_maxit,gtol)
     end
     for _ in 1:inner_maxit
         E=mixing_eval(x,P)
-        if all(isfinite,E.grad) && maximum(abs,E.grad)/total<=atol
+        if all(isfinite,E.grad) && maximum(abs,E.grad)/size(D.X,1)<=atol
             out[P.beta]=x
             return (out,true)
         end
@@ -716,7 +716,7 @@ function mixing_update(a,pl,D,T;inner_maxit,gtol)
     end
     out[P.beta]=x
     E=mixing_eval(x,P)
-    out,all(isfinite,E.grad)&&maximum(abs,E.grad)/total<=atol
+    out,all(isfinite,E.grad)&&maximum(abs,E.grad)/size(D.X,1)<=atol
 end
 
 function objective_update(a,idx,pl,D;T=nothing,measurement_only=false,inner_maxit,gtol,fast,fast_gradient,fast_estep)
@@ -747,21 +747,30 @@ function objective_update(a,idx,pl,D;T=nothing,measurement_only=false,inner_maxi
     if isfinite(f0)&&maximum(abs,grad)<=atol
         return (copy(a),true)
     end
-    opt=try
-        optimize(Optim.NLSolversBase.only_fg!(fg!),initial,BFGS(),bfgs_options(inner_maxit;gtol))
-    catch err
-        if err isa DomainError || err isa PosDefException || err isa AssertionError || occursin("LineSearch",string(typeof(err)))
-            return (copy(a),false)
+
+    best=copy(initial);bestf=f0
+    for method in (BFGS(),BFGS(linesearch=Optim.LineSearches.BackTracking()))
+        opt=try
+            optimize(Optim.NLSolversBase.only_fg!(fg!),best,method,bfgs_options(inner_maxit;gtol))
+        catch err
+            if err isa DomainError || err isa PosDefException || err isa AssertionError || occursin("LineSearch",string(typeof(err)))
+                continue
+            end
+            rethrow()
         end
-        rethrow()
+        x=copy(Optim.minimizer(opt))
+        f=fg!(true,grad,x)
+        if isfinite(f)&&f<=bestf&&all(isfinite,grad)
+            best=x;bestf=f
+            if maximum(abs,grad)<=atol
+                out=copy(a);out[idx]=best
+                return (out,true)
+            end
+        end
+        # A retry is only needed for a failed or nonstationary result.
     end
-    x=copy(Optim.minimizer(opt))
-    f=fg!(true,grad,x)
-    if !isfinite(f)||f>f0
-        return (copy(a),false)
-    end
-    out=copy(a);out[idx]=x
-    # Do not mistake function/parameter stagnation for stationarity.
+    out=copy(a);out[idx]=best
+    fg!(true,grad,best)
     out,all(isfinite,grad)&&maximum(abs,grad)<=atol
 end
 
@@ -938,8 +947,8 @@ function read_request(v)
     ints(n)=Int.(take(n))
     header=ints(12)
     magic,n,p,q,K,ncov,d,ns,maxit,inner,nstarts,seed=header
-    magic in (20200,20300) || error("Incompatible general model request")
-    nf=magic==20300 ? only(ints(1)) : 0
+    magic in (20200,20300,20301) || error("Incompatible general model request")
+    nf=magic in (20300,20301) ? only(ints(1)) : 0
     nf>=0 || error("Invalid factor covariate dimension")
     controls=take(8)
     tol=controls[1]
@@ -959,6 +968,8 @@ function read_request(v)
     pred=[ints(only(ints(1))) for _ in 1:d]
     cholmode=Bool.(ints(4))
     a=take(d)
+    # Legacy numeric requests used log coordinates for kind 3. The current R API uses 20301.
+    magic!=20301 && any(==(3),kinds) && error("Legacy positive loading coordinates are incompatible; reinstall matching R and Julia versions")
     extended=pos[]<=length(v)
     extra=extended ? take(5) : [4.,20.,1.,0.,1.]
     pos[]==length(v)+1 || error("Trailing general model request data")

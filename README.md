@@ -7,12 +7,12 @@ simulation builds until its numerical and statistical validation is complete.
 The package estimates two-class mixtures of ordinal factor models by pairwise
 composite likelihood. The CFA class has simple structure; the EFA class has
 user-specified loading constraints. The R interface uses the bundled Julia
-runtime approach of 0.1.8. The general EM uses BFGS without a wall-clock limit.
+runtime approach of 0.1.8. The general EM separates the logistic mixing M-step (Newton-Raphson with exact Hessian, or analytical intercept update) from the joint measurement M-step (BFGS), without a wall-clock limit. Direct BFGS refinement of the observed pairwise objective is enabled by default.
 The inner optimizer uses Optim's native default tolerances, unless the user
 explicitly supplies gtol. The EM stops when abs(new_logCL - old_logCL) / max(1, abs(old_logCL))
 is at most tol (default 1e-9), with a converged final M-step. This is
 relative, not absolute; previously specified absolute tolerances should
-be reconsidered. The profile includes relative_change for each accepted EM step.
+be reconsidered. The profile includes relative_change for each accepted EM step. The final observed gradient per retained subject must meet the specified gradient tolerance; likelihood stagnation alone is not sufficient. With multiple starts, candidate memberships are generated from random and two-center response partitions, followed by a weighted M-step, short EM, and full optimization of the best candidates. No common Gaussian perturbation scale is applied to model parameters.
 
 ## Installation
 
@@ -23,6 +23,7 @@ See the Actions tab for status and artifacts. On a build machine with R and
 Julia 1.11.4:
 
 ~~~sh
+Rscript -e 'install.packages("mvtnorm")'
 bash scripts/build-linux.sh
 R CMD INSTALL PMLCFAEFA_0.3.0.tar.gz
 ~~~
@@ -125,7 +126,7 @@ or change `oracle_start` to distinguish optimization from sampling error. The
 oracle result evaluates exactly at the generating parameters using
 `maxit=0, nstarts=1, inference=FALSE`, without estimating any parameters.
 It supplies a reference logCL, classification and local Jacobian rank.
-The pairwise responsibility average is not the full-response posterior.
+The joint observed-response posterior is now computed after estimation using mvtnorm, with numerical integration errors and status retained. Use fit$posterior$probabilities for classification; fit$posterior$mean_pairwise remains a separate summary. Set posterior_method='pairwise' to skip the full integrals.
 
 The compiled score includes derivatives through both Lambda and B in the
 response means. The identification Jacobian uses the joint support of
@@ -136,8 +137,7 @@ relative observed composite likelihood criterion and BFGS settings are retained.
 
 ## Parameterizations and admissibility
 
-Only free positive loadings, variances, covariance/correlation matrices and ordered thresholds
-are transformed. Free variances are exponential. Fully free off-diagonal
+Free positive loading anchors are now optimized on their natural scale with strict positivity checks, not with an exponential transformation. Old internal start vectors for positive loadings are incompatible and must be reconstructed from natural-scale class starts. Free variances are exponential. Fully free off-diagonal
 covariance matrices use a normalized Cholesky chart with separate positive
 variances. Diagonal matrices have exponential free diagonals. Arbitrary
 fixed/equal covariance entries are preserved exactly: where a Cholesky chart

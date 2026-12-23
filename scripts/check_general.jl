@@ -244,3 +244,20 @@ let
     @assert isapprox(H,Href;atol=2e-3,rtol=2e-3)
     println("Observed sensitivity agrees with independent AD Hessian.")
 end
+
+# Positive loading Jacobian must not shrink when approaching the open boundary.
+let
+    plan,a=fixture()
+    kinds=copy(plan.kinds);kinds[1]=3
+    p2=G.Plan(plan.p,plan.c,plan.blocks[1].q,plan.blocks[2].q,length(plan.beta),
+              plan.ids,plan.fixed,kinds,plan.order,plan.lo,plan.hi,plan.pred,plan.cholmode)
+    a[1]=1e-12
+    b,J,_=G.decode_jacobian(a,p2)
+    @assert b[plan.blocks[1].L[1]]==1e-12
+    @assert J[plan.blocks[1].L[1],1]==1.
+    a[1]=0.
+    rejected=false
+    try G.decode(a,p2) catch err; rejected=err isa DomainError; end
+    @assert rejected
+    println("Natural positive anchor derivative and open boundary passed.")
+end

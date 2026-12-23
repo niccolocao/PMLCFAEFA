@@ -135,12 +135,13 @@ if(sys.nframe()==0L) {
   ns<-as.integer(Sys.getenv("PML_STARTS","1"))
   maxit<-as.integer(Sys.getenv("PML_MAXIT","1000"))
   inf<-Sys.getenv("PML_INFERENCE","TRUE")=="TRUE"
+  polish<-Sys.getenv("PML_POLISH","TRUE")=="TRUE"
   oracle_start<-Sys.getenv("PML_ORACLE_START","FALSE")=="TRUE"
   rows<-list()
   for(b in seq_len(B)){
     cat("\nReplication",b,"of",B,"scenario",scenario,"\n")
     fit<-tryCatch(run_latent_covariates(n=n,seed=1000L+b,scenario=scenario,
-      oracle_start=oracle_start,nstarts=ns,maxit=maxit,inference=inf,verbose=FALSE,
+      oracle_start=oracle_start,nstarts=ns,maxit=maxit,inference=inf,verbose=FALSE,polish=polish,
       max_id_rows=if(maxit<10L)2400L else 12000L),error=function(e)e)
     if(inherits(fit,"error")){
       rows[[b]]<-data.frame(replication=b,scenario=scenario,parameter=NA_character_,

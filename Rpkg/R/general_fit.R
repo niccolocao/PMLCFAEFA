@@ -43,7 +43,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   n <- nrow(D$X);p <- ncol(D$X);d <- length(C$a);ns <- nrow(C$tab)
   X0 <- D$X;X0[is.na(X0)]<-0
   pred <- unlist(lapply(C$pred,function(x)c(length(x),x)),use.names=FALSE)
-  request <- as.double(c(20300,n,p,C$q,C$K,ncol(D$ics),d,ns,
+  request <- as.double(c(20301,n,p,C$q,C$K,ncol(D$ics),d,ns,
     maxit,inner_maxit,nstarts,if(is.null(seed)) -1 else seed,ncol(D$fc),
     tol,if(is.null(gtol)) -1 else gtol,fast,fast_gradient,fast_estep,verbose,inference,max_id_rows,
     D$c,as.vector(X0),as.vector(D$ics),as.vector(D$fc),C$ids,C$fixed,C$kinds,C$lo,C$hi,
@@ -58,7 +58,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
     raw[ix]
   }
   header <- take(16L)
-  if (header[1]!=20300) stop("Incompatible compiled general result.")
+  if (header[1]!=20301) stop("Incompatible compiled general result.")
   conv<-as.integer(header[2]);ll<-header[3]
   nit<-as.integer(header[4]);best_start<-as.integer(header[5]);attempted<-as.integer(header[6])
   rank<-as.integer(header[7]);id_complete<-as.logical(header[8])
@@ -97,7 +97,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
   if(!is.null(joint)&&any(joint$unreliable))warning('Some joint posterior integrations did not meet the requested accuracy; inspect posterior$integration.',call.=FALSE)
   messages<-c("EM and separated M-step converged","Maximum EM iterations reached",
               "BFGS or feasibility failure","Observed composite likelihood decreased",
-              "EM tolerance reached but separated M-step did not converge")
+              "EM stopped without a sufficiently small observed score or converged M-step")
   message<-if(polish && maxit>0L) {if(conv==0L) "Direct BFGS converged" else "Direct BFGS did not converge"} else if(maxit==0L) "Evaluation at starting parameters (no estimation)" else if(conv%in%0:4) messages[conv+1L] else "Unknown convergence code"
   eig <- lapply(natural[c("CFA","EFA")],function(M) list(
       Phi=eigen(M$Phi,symmetric=TRUE,only.values=TRUE)$values,
@@ -113,6 +113,9 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
     theorem_conditions=.pml_theorem_conditions(natural,C,D),
     nonsmooth_threshold_chart=as.logical(header[16]),
     inference_valid=info$valid,inference_reason=info$reason,
+    stationarity_tolerance=if(is.null(gtol))1e-8 else gtol,
+    stationarity_scale="Observed composite score divided by retained subject count",
+    posterior_unreliable=if(is.null(joint))NULL else sum(joint$unreliable),
     covariance_charts=setNames(ifelse(C$cholmode,"Cholesky","natural entries / PD check"),
       c("CFA.Phi","CFA.Psi","EFA.Phi","EFA.Psi")),
     warnings=c(if(rank<d) "Local identification was not established",
@@ -138,6 +141,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
               npar=d,npairs=np,n_original=D$n0,nfactor_cov=ncol(D$fc)),
     structure=list(model=model,parameter_table=C$tab,missing=missing,
       used_rows=D$keep,pairs=D$pairs,optimizer="Separated Newton-Raphson / BFGS M-step; optional direct BFGS",
+      positive_loading_coordinates="natural strictly positive",
       optim_gradient_override=gtol,
       fast=fast,fast_gradient=fast_gradient,fast_estep=fast_estep),
     timing=list(fit=header[14],inference=header[15],total=proc.time()[["elapsed"]]-tm),
