@@ -126,7 +126,7 @@ or change `oracle_start` to distinguish optimization from sampling error. The
 oracle result evaluates exactly at the generating parameters using
 `maxit=0, nstarts=1, inference=FALSE`, without estimating any parameters.
 It supplies a reference logCL, classification and local Jacobian rank.
-The joint observed-response posterior is now computed after estimation using mvtnorm, with numerical integration errors and status retained. Use fit$posterior$probabilities for classification; fit$posterior$mean_pairwise remains a separate summary. Set posterior_method='pairwise' to skip the full integrals.
+By default, classification uses the arithmetic mean of pairwise responsibilities, without multidimensional integration. Set posterior_method='joint' to compute the joint observed-response posterior after estimation using mvtnorm, with numerical integration errors and status retained. Use fit$posterior$probabilities for the selected method; fit$posterior$mean_pairwise is always available.
 
 The compiled score includes derivatives through both Lambda and B in the
 response means. The identification Jacobian uses the joint support of

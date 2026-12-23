@@ -7,7 +7,7 @@ pml_fit <- function(X, model, ics=matrix(1,nrow(X),1L),
                     inference=TRUE,level=.95,max_id_rows=50000L,
                     factor_covariates=NULL,nkeep=4L,start_maxit=20L,start_scale=1,
                     polish=TRUE,nthreads=1L,
-                    posterior_method=c("joint","pairwise"),posterior_maxpts=25000L,
+                    posterior_method=c("pairwise","joint"),posterior_maxpts=25000L,
                     posterior_abseps=1e-10,posterior_releps=1e-6) {
   call <- match.call()
   missing <- match.arg(missing)

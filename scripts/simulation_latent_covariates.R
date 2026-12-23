@@ -66,7 +66,7 @@ run_latent_covariates <- function(n=2000L,seed=123L,scenario="strong",
                                   oracle_start=FALSE,nstarts=1L,maxit=1000L,
                                   inference=TRUE,verbose=TRUE,max_id_rows=12000L,
                                   nkeep=4L,start_maxit=20L,start_scale=1,polish=TRUE,nthreads=1L,
-                                  posterior_method="joint") {
+                                  posterior_method="pairwise") {
   dat<-simulate_latent_covariates(n,seed,scenario)
   args<-list(X=dat$X,ics=dat$ics,factor_covariates=dat$x,categories=rep(4L,ncol(dat$X)),
              tol=1e-9,seed=seed,max_id_rows=max_id_rows,posterior_method=posterior_method)

@@ -16,7 +16,7 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
         max_id_rows = 50000L, factor_covariates = NULL,
         nkeep = 4L, start_maxit = 20L, start_scale = 1,
         polish = TRUE, nthreads = 1L,
-        posterior_method = c("joint", "pairwise"),
+        posterior_method = c("pairwise", "joint"),
         posterior_maxpts = 25000L, posterior_abseps = 1e-10,
         posterior_releps = 1e-6)
 }
@@ -51,7 +51,7 @@ pml_fit(X, model, ics = matrix(1, nrow(X), 1L),
 \item{start_scale}{Strength of initial membership assignments, not a parameter perturbation scale.}
 \item{polish}{Refine each retained solution by direct observed composite likelihood BFGS.}
 \item{nthreads}{Maximum Julia threads used for independent starts, subject to runtime availability.}
-\item{posterior_method}{Joint observed-response posterior (default), or mean pairwise responsibilities. This does not change estimation.}
+\item{posterior_method}{Mean pairwise responsibilities (default), or joint observed-response posterior. This does not change estimation.}
 \item{posterior_maxpts, posterior_abseps, posterior_releps}{Numerical integration controls for the joint posterior. Absolute errors and accuracy warnings are returned.}
 \item{seed}{Julia random seed or NULL.}
 \item{verbose}{Print EM diagnostics.}

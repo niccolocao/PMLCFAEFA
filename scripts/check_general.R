@@ -80,7 +80,7 @@ T1<-lapply(T0,function(x)x+.35)
 Y0<-matrix(c(1,2,1,3,2,NA,2,1,3,2,2,2),3,4,byrow=TRUE)
 f0<-pml_fit(Y0,pml_model(list(CFA=pml_class(L0,matrix(1,1,1),diag(4),T0),
                               EFA=pml_class(E0,matrix(1,1,1),diag(4),T1))),
-            categories=c(3,4,2,3),maxit=0L,inference=FALSE)
+            categories=c(3,4,2,3),maxit=0L,inference=FALSE,posterior_method="joint")
 P<-sapply(1:2,function(g)apply(Y0,1,function(y){
   T<-list(T0,T1)[[g]]
   sd<-sqrt(1+drop(list(L0,E0)[[g]])^2)
@@ -89,4 +89,10 @@ P<-sapply(1:2,function(g)apply(Y0,1,function(y){
 }))
 expected<-f0$posterior$prior[,1]*P[,1]/rowSums(f0$posterior$prior*P)
 stopifnot(max(abs(f0$posterior$joint[,1]-expected))<1e-7)
-cat("Joint response posterior and missing response integration passed.\n")
+fdefault<-pml_fit(Y0,pml_model(list(CFA=pml_class(L0,matrix(1,1,1),diag(4),T0),
+                              EFA=pml_class(E0,matrix(1,1,1),diag(4),T1))),
+            categories=c(3,4,2,3),maxit=0L,inference=FALSE)
+stopifnot(is.null(fdefault$posterior$joint),
+          identical(fdefault$posterior$probabilities,fdefault$posterior$mean_pairwise),
+          isTRUE(all.equal(fdefault$posterior$probabilities,f0$posterior$mean_pairwise)))
+cat("Joint response posterior and default pairwise classification passed.\n")
