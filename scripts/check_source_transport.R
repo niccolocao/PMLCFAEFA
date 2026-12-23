@@ -6,8 +6,11 @@ env$.Call<-function(symbol,request){
   input<-tempfile();output<-tempfile()
   on.exit(unlink(c(input,output)))
   writeBin(request,input,size=8L,endian="little")
-  status<-system2("julia",c("--startup-file=no","--project=julia/PMLRBridge",
-                           "scripts/check_source_transport.jl",shQuote(input),shQuote(output)))
+  # Launch Julia without R's injected shared-library search path.
+  status<-system2("env",c("-u","LD_LIBRARY_PATH","-u","LD_PRELOAD",
+                          "OPENBLAS_NUM_THREADS=1","julia","--startup-file=no",
+                          "--project=julia/PMLRBridge","scripts/check_source_transport.jl",
+                          shQuote(input),shQuote(output)))
   if(status!=0L||!file.exists(output))stop("Source Julia transport failed")
   readBin(output,"double",n=file.info(output)$size/8L,size=8L,endian="little")
 }
