@@ -74,6 +74,16 @@ identification. Weak or failed sufficient-condition checks do not imply
 nonidentification. Probability/gradient cache keys include factor covariate
 profiles; unique continuous profiles are not cached.
 
+The CFA component accepts simple structure or an orthogonal bifactor loading
+pattern with one general loading and exactly one specific loading per item,
+at least three specific factors, and at least three indicators per specific
+factor. The bifactor requires fixed identity Phi and Psi, zero baseline
+factor means and item intercepts, and one strictly positive loading anchor
+per factor. Bifactor diagnostics reconstruct the general and specific
+loadings and check loading rank and, when available, a disjoint-subset rank
+certificate for label separation. General mixture, threshold and EFA
+identification conditions remain necessary for the sufficient result.
+
 Finite matrix entries are fixed; NA entries are free. Positive variances and ordered thresholds use exponential charts.
 Positive loadings use natural coordinates with strict positivity checks. Fully free covariance correlations
 use a normalized Cholesky chart. Other covariance patterns are preserved

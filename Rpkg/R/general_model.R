@@ -20,6 +20,21 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
                  beta_labels=beta_labels,beta_start=beta_start),class="pml_model")
 }
 
+# Recognize the orthogonal general-plus-specific pattern without changing the
+# parameter interface. Every item has one general and one specific loading.
+.pml_bifactor_pattern <- function(mask) {
+  k <- ncol(mask)
+  if(k<4L || anyNA(mask) || any(rowSums(mask)!=2L)) return(NULL)
+  general <- which(colSums(mask)==nrow(mask))
+  if(length(general)!=1L) return(NULL)
+  specific <- setdiff(seq_len(k),general)
+  if(any(colSums(mask[,specific,drop=FALSE])<3L)) return(NULL)
+  groups <- lapply(specific,function(f) which(mask[,f]))
+  membership <- integer(nrow(mask))
+  for(h in seq_along(groups)) membership[groups[[h]]] <- h
+  list(general=general,specific=specific,groups=groups,membership=membership)
+}
+
 .pml_tau_list <- function(x,c,label,character_mode=FALSE) {
   if (is.matrix(x)) {
     if (length(unique(c))!=1L || !identical(dim(x),c(length(c),c[1]-1L)))
@@ -116,9 +131,21 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
         !identical(dim(C$Phi),c(k,k)) || !identical(dim(C$Psi),c(p,p)) ||
         length(C$kappa)!=k || length(C$nu)!=p)
       stop(g,": incompatible matrix/vector dimensions.")
-    if (g=="CFA" && (any(rowSums(is.na(C$Lambda)|C$Lambda!=0)>1L) ||
-        any(colSums(is.na(C$Lambda)|C$Lambda!=0)==0L)))
-      stop("CFA must have simple structure, with no cross-loadings and no empty factors.")
+
+    mask <- is.na(C$Lambda)|C$Lambda!=0
+    bifactor <- NULL
+    if(g=="CFA" && any(rowSums(mask)>1L)) {
+      bifactor <- .pml_bifactor_pattern(mask)
+      if(is.null(bifactor))
+        stop("CFA cross-loadings require an orthogonal bifactor pattern: one general factor, one specific factor per item, at least three specific factors and three indicators per specific factor.")
+      if(anyNA(C$Phi)||!all(C$Phi==diag(k))||
+         anyNA(C$Psi)||!all(C$Psi==diag(p))||
+         anyNA(C$kappa)||any(C$kappa!=0)||
+         anyNA(C$nu)||any(C$nu!=0))
+        stop("Bifactor CFA requires fixed identity Phi and Psi and zero baseline factor means and item intercepts.")
+    }
+    if(g=="CFA" && any(colSums(mask)==0L))
+      stop("CFA cannot contain empty factors.")
     fac <- colnames(C$Lambda)
     if (is.null(fac)) fac <- paste0("F",seq_len(k))
     if (anyDuplicated(fac)) stop("Factor names must be unique within class.")
@@ -135,6 +162,17 @@ pml_model <- function(classes, beta = NULL, beta_labels = NULL, beta_start = NUL
       stop(g,".positive must be a logical matrix matching Lambda.")
     if(any(pos&!is.na(C$Lambda)&C$Lambda<=0))
       stop(g,": positive loadings cannot be fixed to zero or negative values.")
+
+    if(!is.null(bifactor)) {
+      anchors <- pos|(!is.na(C$Lambda)&C$Lambda>0)
+      if(any(colSums(anchors&mask)<1L))
+        stop("Bifactor CFA requires at least one strictly positive loading anchor in every factor.")
+      L0[,bifactor$general] <- seq(.6,.9,length.out=p)
+      for(h in seq_along(bifactor$specific)) {
+        rows <- bifactor$groups[[h]]
+        L0[rows,bifactor$specific[h]] <- seq(.75,.35,length.out=length(rows))
+      }
+    }
     L0[pos]<-abs(L0[pos])
     add(C$Lambda,lab("Lambda"),L0,st("Lambda"),ifelse(as.vector(pos),3L,0L),
         nm(items,fac,"lambda"),paste0(g,".Lambda"))

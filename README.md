@@ -5,7 +5,8 @@ unchanged. The new general engine is not a replacement for reference
 simulation builds until its numerical and statistical validation is complete.
 
 The package estimates two-class mixtures of ordinal factor models by pairwise
-composite likelihood. The CFA class has simple structure; the EFA class has
+composite likelihood. The CFA class accepts either simple structure or an
+orthogonal general-plus-specific bifactor structure; the EFA class has
 user-specified loading constraints. The R interface uses the bundled Julia
 runtime approach of 0.1.8. The general EM separates the logistic mixing M-step (Newton-Raphson with exact Hessian, or analytical intercept update) from the joint measurement M-step (BFGS), without a wall-clock limit. Direct BFGS refinement of the observed pairwise objective is enabled by default.
 The inner optimizer uses Optim's native default tolerances, unless the user
@@ -71,6 +72,46 @@ specification and data. For item-specific category counts, supply Tau as a
 list of p numeric vectors of lengths categories[i]-1. Include an intercept
 in ics if desired. Mixing remains logistic.
 
+
+## Orthogonal bifactor CFA
+
+A bifactor CFA is recognized by its loading pattern: one general factor
+loads on every item, and each item loads on exactly one of at least three
+specific factors, each with at least three indicators. Use fixed identity
+matrices for both Phi and Psi, zero baseline factor means and item
+intercepts, and at least one strictly positive anchor per factor. Arbitrary
+cross-loadings remain unsupported. The simple-structure CFA API is unchanged.
+
+~~~r
+domains <- rep(1:3, c(5, 6, 4))
+p <- length(domains)
+L <- cbind(GENERAL=rep(NA_real_, p),
+           PLAN=ifelse(domains==1, NA_real_, 0),
+           ORGAN=ifelse(domains==2, NA_real_, 0),
+           DIVATT=ifelse(domains==3, NA_real_, 0))
+positive <- matrix(FALSE,p,4)
+positive[cbind(c(1,1,6,12),1:4)] <- TRUE
+CFA <- pml_class(L,diag(4),diag(p),matrix(NA_real_,p,3),
+                 B=matrix(NA_real_,4,ncol(factor_covariates)),
+                 positive=positive,labels=list(Tau=labels_C))
+# Construct the EFA as usual, with the appropriate shared threshold labels.
+~~~
+
+The general loadings are recoverable from correlations between distinct
+specific domains; within-domain correlations after subtracting their
+general-factor contribution identify the specific loadings. This requires
+nonzero general loadings across at least three domains, at least three
+nonzero specific loadings per domain, admissible uniquenesses and identified
+loading signs. Full column rank of the CFA loading matrix is also required
+for unrestricted factor regressions. The bifactor diagnostics report the
+reconstruction check, the loading rank and a possible rank certificate from
+two disjoint item subsets. A rank-q cross-correlation matrix between such
+subsets rules out the EFA representation of the CFA when K < q and is a
+sufficient label-separation certificate. Failure of a numerical certificate
+does not imply nonidentification. The pairwise mixture identification
+conditions and EFA restrictions still apply; the observed-design Jacobian
+does not certify population support or global identification.
+
 ## Covariates in both the mixture and latent factors
 
 Version 0.3.0 adds conditional latent factor regressions. The membership
@@ -92,7 +133,8 @@ For the theorem-aligned CFA-EFA configuration use a zero baseline CFA factor
 mean, unit CFA factor variances and residual variances, zero item intercepts,
 orthogonal EFA factors with diagonal free residual variances, the first two
 thresholds shared across components, simple CFA structure with at least three
-indicators per factor, and triangular EFA anchors with positive diagonal.
+indicators per factor (or the orthogonal bifactor conditions above), and
+triangular EFA anchors with positive diagonal.
 The population covariate support must contain an open set. The pairwise
 sufficient condition is checked separately for every item pair:
 a mixing slope outside at least one component's pairwise mean-regression row
