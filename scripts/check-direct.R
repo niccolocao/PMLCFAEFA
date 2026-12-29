@@ -1,3 +1,4 @@
+options(warn=1)
 source("Rpkg/R/PMLdirect.R")
 source("Rpkg/R/PMLcfaefa.R")
 stopifnot(requireNamespace("pbivnorm",quietly=TRUE))
@@ -32,7 +33,9 @@ for (model in list(c(1L,1L),c(2L,1L),c(3L,2L))) {
   ics2 <- cbind(1,seq_len(n)/n,stats::rnorm(n))
   pr2 <- .pml_direct_problem(X,q,K,4L,ics2,FALSE)
   ev2 <- pr2$eval(v,details=TRUE)
-  delta2 <- max(abs(ev2$gradient-fd(function(x) pr2$eval(x)$value,v)))
+  num2 <- fd(function(x) pr2$eval(x)$value,v)
+  delta2 <- max(abs(ev2$gradient-num2))
+  if (delta2 >= 1e-4) print(cbind(ev2$gradient,num2))
   cat("continuous covariates: maximum gradient error",delta2,"\n")
   stopifnot(delta2<1e-4)
 }
