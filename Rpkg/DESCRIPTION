@@ -8,5 +8,7 @@ Description: Runs ordinal PML CFA-EFA models using a compiled Julia library
     to use a built package containing the compiled library.
 License: GPL-3
 Encoding: UTF-8
+Suggests: pbivnorm
 NeedsCompilation: yes
 SystemRequirements: 64-bit Linux operating system and a compiled Julia library bundle
+

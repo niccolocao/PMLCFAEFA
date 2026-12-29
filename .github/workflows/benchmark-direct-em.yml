@@ -1,0 +1,93 @@
+name: Paired EM versus direct benchmark (80 datasets)
+on:
+  push:
+    branches:
+      - feature/direct-pml
+    paths:
+      - '.github/workflows/benchmark-direct-em.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        n: [250, 1000]
+        p: [6, 12]
+        separation: [weak, strong]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install reference native package and pbivnorm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.9 --repo niccolocao/PMLCFAEFA --pattern PMLCFAEFA_0.1.9.tar.gz
+          R CMD INSTALL PMLCFAEFA_0.1.9.tar.gz
+          Rscript -e 'install.packages("pbivnorm", repos="https://cloud.r-project.org")'
+      - name: Run ten paired replications
+        shell: bash
+        env:
+          N: ${{ matrix.n }}
+          P: ${{ matrix.p }}
+          SEP: ${{ matrix.separation }}
+          OPENBLAS_NUM_THREADS: '1'
+          JULIA_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: |
+          mkdir -p results
+          scenario="${N}_${P}_${SEP}"
+          echo 'scenario,replication,method,exit_code' > "results/exit_${scenario}.csv"
+          for rep in $(seq 1 10); do
+            dat="$RUNNER_TEMP/benchmark_${scenario}_${rep}.rds"
+            Rscript scripts/benchmark-direct-em.R prepare "$N" "$P" "$SEP" "$rep" "$dat"
+            if (( rep % 2 == 1 )); then methods=(em direct); else methods=(direct em); fi
+            for method in "${methods[@]}"; do
+              stem="${scenario}_${rep}_${method}"
+              echo "Starting $stem"
+              if timeout --kill-after=10s 240s Rscript scripts/benchmark-direct-em.R fit "$dat" "$method" "results/result_${stem}.csv" > "results/log_${stem}.txt" 2>&1; then
+                rc=0
+              else
+                rc=$?
+              fi
+              echo "$scenario,$rep,$method,$rc" >> "results/exit_${scenario}.csv"
+              tail -n 10 "results/log_${stem}.txt" || true
+            done
+          done
+      - name: Upload all checkpoints and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ matrix.n }}-${{ matrix.p }}-${{ matrix.separation }}
+          path: results/
+          retention-days: 30
+  summarize:
+    if: always()
+    needs: benchmark
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: benchmark-*
+          path: collected
+          merge-multiple: true
+      - name: Summarize paired results
+        run: Rscript scripts/summarize-direct-em.R | tee "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-summary
+          path: benchmark-summary/
+          retention-days: 30

@@ -50,3 +50,18 @@ stopifnot(length(fixed_a$raw) == length(theta0) + 4*n*choose(p, 2) + 3,
 stopifnot(inherits(try(PMLcfaefa(X, q = 1L, K = 1L, c = 4L,
                                parametr = theta0[-1]), silent = TRUE), "try-error"))
 cat("Initialization controls verified.\n")
+
+if (requireNamespace("pbivnorm",quietly=TRUE)) {
+  cat("Checking native raw parameters against direct pairwise evaluation.\n")
+  problem <- PMLCFAEFA:::.pml_direct_problem(X,1L,1L,4L,matrix(1,n,1),FALSE)
+  for (native in list(fit,fixed_a)) {
+    raw <- native$raw
+    theta <- raw[seq_len(problem$npar)]
+    v <- problem$encode(theta)
+    actual <- problem$eval(v,details=TRUE)
+    pl <- array(raw[problem$npar+seq_len(2*n*problem$M)],c(n,2L,problem$M))
+    ll <- sum(log(apply(pl,c(1,3),sum)))
+    stopifnot(isTRUE(all.equal(-actual$value,ll,tolerance=1e-7)))
+  }
+}
+

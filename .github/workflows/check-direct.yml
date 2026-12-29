@@ -1,0 +1,30 @@
+name: Check direct R optimizer
+on:
+  pull_request:
+    paths:
+      - 'Rpkg/**'
+      - 'scripts/check-direct.R'
+      - '.github/workflows/check-direct.yml'
+  push:
+    branches:
+      - feature/direct-pml
+    paths:
+      - 'Rpkg/**'
+      - 'scripts/check-direct.R'
+      - '.github/workflows/check-direct.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  direct:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install probability evaluator
+        run: Rscript -e 'install.packages("pbivnorm", repos="https://cloud.r-project.org")'
+      - name: Verify direct objective and gradient
+        run: Rscript scripts/check-direct.R
