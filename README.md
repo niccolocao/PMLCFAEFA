@@ -226,3 +226,44 @@ dependency environment, place the released Project.toml and Manifest.toml
 in julia/PMLRBridge before building with the recorded Julia version.
 Published archives are not overwritten on workflow reruns. Numerical
 equivalence between dependency environments is not assumed.
+
+## Experimental direct optimizer (development branch)
+
+`PMLcfaefa(..., method = "direct")` is an opt-in R implementation for
+`latentmeans = 1, fixthrehsolds = 0, c >= 4`. Install the optional
+`pbivnorm` package first. The default `method = "em"` retains the compiled
+Julia algorithm and the existing arguments. The direct branch retains the
+same CFA and EFA component models, two shared thresholds, class-probability
+regression, and original raw parameter layout; it does not add factor-mean
+regressions. Both q and K are supported. It aggregates response-pair counts
+and covariate configurations, evaluates bivariate probabilities once per cell,
+and uses an analytic gradient and L-BFGS-B. It parameterizes ordered thresholds,
+positive CFA correlation matrices and positive EFA residual variances.
+
+```r
+install.packages("pbivnorm")
+fit <- PMLcfaefa(X, q = 2L, K = 1L, c = 4L, ics = ics,
+  L_str = L_str, latentmeans = 1, fixthrehsolds = 0,
+  method = "direct", replix = 1L, maxNumRestart = 1L,
+  tol = 1e-4, maxit = 1000L, seed = 123L, verbose = TRUE)
+fit$logCL
+fit$gradient_max
+```
+
+The direct optimizer always aggregates, independent of `fast`. Each `replix`
+start is a complete direct fit, and another batch is attempted only if none
+reports convergence. `parametr` uses the same raw parameter order and bypasses
+random starts for a controlled comparison. For invalid or non-positive-definite
+initial values the direct method returns an error. Numerical log-scale bounds
+are [-25,25], residual variances exceed 1e-6, and the same probability clipping
+convention as the original bvnP is used. Convergence tolerance is translated
+into the L-BFGS-B relative objective criterion; termination is not equivalent to
+EM's absolute likelihood-change criterion. Inspect the reported gradient and
+active bounds. No guarantee of global optimality or native numerical equivalence
+is made; run the regression checks before using this branch in research.
+
+The direct-only check is `Rscript scripts/check-direct.R` and does not require
+Julia or the compiled bundle. A clean comparison against the native EM uses
+identical admissible raw starting parameters and objective evaluations, not
+identical numerical parameterizations or random seeds.
+
