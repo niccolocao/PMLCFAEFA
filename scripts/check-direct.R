@@ -1,4 +1,4 @@
-options(warn=1)
+options(warn=2)
 source("Rpkg/R/PMLdirect.R")
 source("Rpkg/R/PMLcfaefa.R")
 stopifnot(requireNamespace("pbivnorm",quietly=TRUE))
@@ -24,10 +24,10 @@ for (model in list(c(1L,1L),c(2L,1L),c(3L,2L))) {
   stopifnot(delta<1e-4)
   theta2 <- pr$eval(pr$encode(ev$theta),details=TRUE)$theta
   stopifnot(isTRUE(all.equal(ev$theta,theta2,tolerance=1e-10)))
-  pi <- ev$pi[pr$grp]
+  mixp <- ev$pi[pr$grp]
   pc <- matrix(ev$probC[pr$cell],n,pr$M)
   pe <- matrix(ev$probE[pr$cell],n,pr$M)
-  unaggregated <- sum(log(pi*pc+(1-pi)*pe))
+  unaggregated <- sum(log(mixp*pc+(1-mixp)*pe))
   stopifnot(isTRUE(all.equal(unaggregated,-ev$value,tolerance=1e-12)))
   #same probabilities without repeated covariate patterns
   ics2 <- cbind(1,seq_len(n)/n,stats::rnorm(n))
