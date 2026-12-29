@@ -24,7 +24,9 @@ PMLcfaefa <- function(X, p = ncol(X), q, K, c = max(X),
                       ics = matrix(1, nrow(X), 1), tol = 1e-6,
                       maxit = 1000L, maxNumRestart = 20L, replix = 10L,
                       fixthrehsolds = 0, L_str = FALSE,
-                      latentmeans = 1, parametr = FALSE, verbose = FALSE, fast = FALSE, seed = NULL) {
+                      latentmeans = 1, parametr = FALSE, verbose = FALSE, fast = FALSE, seed = NULL,
+                      method = c("em", "direct")) {
+  method <- match.arg(method)
   X <- as.matrix(X)
   if (!is.numeric(X) || anyNA(X) || any(!is.finite(X)) ||
       any(X != round(X))) stop("X must contain finite integer-valued categories.", call. = FALSE)
@@ -86,6 +88,14 @@ PMLcfaefa <- function(X, p = ncol(X), q, K, c = max(X),
   }
   seed_arg <- if (is.null(seed)) -1L else as.integer(seed)
 
+  if (method == "direct") {
+    if (!(latentmeans == 1 && fixthrehsolds == 0))
+      stop("method='direct' currently supports latentmeans=1 and fixthrehsolds=0 only.", call. = FALSE)
+    return(.pml_direct_fit(X, as.integer(q), as.integer(K), as.integer(c),
+      ics, loading, tol, maxit, maxNumRestart, replix,
+      parametr, verbose, seed))
+  }
+
   .pmlr_initialize()
   raw <- .Call(C_pmlr_fit, X, ics, as.integer(q), as.integer(K),
                as.integer(c), as.double(tol), as.integer(maxit),
@@ -94,7 +104,7 @@ PMLcfaefa <- function(X, p = ncol(X), q, K, c = max(X),
                seed_arg, initial)
   structure(list(raw = raw, status_code = raw[length(raw) - 1L],
                  restart_count = raw[length(raw)],
-                 n = nrow(X), p = ncol(X), q = q, K = K, c = c),
+                 n = nrow(X), p = ncol(X), q = q, K = K, c = c, method = "em"),
             class = "pmlcfaefa_fit")
 }
 
@@ -102,7 +112,11 @@ print.pmlcfaefa_fit <- function(x, ...) {
   cat("PML CFA-EFA fit\n")
   cat("Observations:", x$n, " Items:", x$p, " CFA factors:", x$q,
       " EFA factors:", x$K, "\n")
+  if (!is.null(x$method)) cat("Method:", x$method, "\n")
+  if (!is.null(x$logCL)) cat("Composite log-likelihood:", x$logCL,
+    " Max projected gradient:", x$gradient_max, "\n")
   cat("Status code:", x$status_code, " Restart count:", x$restart_count, "\n")
   cat("Raw result length:", length(x$raw), "\n")
   invisible(x)
 }
+
