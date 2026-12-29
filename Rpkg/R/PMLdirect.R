@@ -25,7 +25,7 @@
   r <- rho[ok]
   s <- sqrt(1 - r^2)
   z[ok] <- exp(-0.5 * (x[ok]^2 + ((y[ok] - r*x[ok])/s)^2)) /
-    (2*pi*s)
+    (2*base::pi*s)
   z
 }
 
